@@ -19,6 +19,12 @@ assert.ok(upgraded.includes('本人报价来源'));
 assert.ok(!upgraded.includes('已绑定的报价来源群'));
 assert.ok(upgraded.includes('按稳定报价编号筛选“我的条目”'));
 assert.ok(upgraded.includes('不按群名筛选'));
+assert.ok(source.includes('可绑定的历史报价身份'));
+assert.ok(source.includes('data-at-action="bind-publisher"'));
+assert.ok(source.includes('function confirmPublisherBinding'));
+assert.ok(source.includes('历史运价、待审记录绑定到'));
+assert.ok(source.includes('at-publisher-bind-search'));
+assert.ok(source.includes('publisher-bind-search'));
 console.log('PASS: legacy server remains usable; binding UI appears only after schema upgrade');
 
 assert.ok(!source.includes('data-at-bind'));

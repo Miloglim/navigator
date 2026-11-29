@@ -119,3 +119,13 @@ class DownloadCatalog:
             raise DownloadNotFound("安装包不存在")
         return self._artifact(file_name)
 
+    def update_file(self, file_name: str) -> Path:
+        manifest = self.manifest()
+        allowed = {"latest.yml", manifest["fileName"] + ".blockmap"}
+        if file_name not in allowed:
+            raise DownloadNotFound("更新文件不存在")
+        path = (self.root / file_name).resolve()
+        if path.parent != self.root or not path.is_file():
+            raise DownloadNotFound("更新文件不存在")
+        return path
+

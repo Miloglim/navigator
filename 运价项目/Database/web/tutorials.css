@@ -1,0 +1,59 @@
+.tutorial-overlay { position:fixed; inset:0; z-index:1400; pointer-events:none; }
+.tutorial-blocker { position:fixed; inset:0; z-index:1400; pointer-events:auto; background:transparent; touch-action:pan-y; }
+.tutorial-focus {
+  position:fixed;
+  z-index:1401;
+  border:2px solid #f5bd62;
+  border-radius:8px;
+  box-shadow:0 0 0 9999px rgba(7,22,38,.64), 0 0 0 5px rgba(245,189,98,.20);
+  pointer-events:none;
+  transition:left .18s ease,top .18s ease,width .18s ease,height .18s ease;
+}
+.tutorial-focus::before,.tutorial-focus::after { content:''; position:absolute; width:18px; height:18px; border-color:#fff3d5; border-style:solid; }
+.tutorial-focus::before { left:-5px; top:-5px; border-width:3px 0 0 3px; border-radius:6px 0 0 0; }
+.tutorial-focus::after { right:-5px; bottom:-5px; border-width:0 3px 3px 0; border-radius:0 0 6px 0; }
+.tutorial-focus-label { position:absolute; left:0; top:-30px; max-width:100%; padding:4px 8px; border-radius:4px; background:#f5bd62; color:#3f2a08; font:700 10px/1.35 'Microsoft YaHei',sans-serif; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+.tutorial-tooltip {
+  position:fixed;
+  z-index:1402;
+  width:min(340px,calc(100vw - 24px));
+  padding:18px;
+  border:1px solid #cbd9e5;
+  border-radius:8px;
+  background:#fff;
+  box-shadow:0 18px 50px rgba(4,18,32,.28);
+  color:#183148;
+  pointer-events:auto;
+  transition:left .16s ease,top .16s ease;
+}
+.tutorial-tooltip[data-placement="right"]::before,.tutorial-tooltip[data-placement="left"]::before { content:''; position:absolute; top:28px; width:10px; height:10px; border-top:1px solid #cbd9e5; border-left:1px solid #cbd9e5; background:#fff; transform:rotate(-45deg); }
+.tutorial-tooltip[data-placement="right"]::before { left:-6px; }
+.tutorial-tooltip[data-placement="left"]::before { right:-6px; transform:rotate(135deg); }
+.tutorial-tooltip-head { display:flex; align-items:center; gap:10px; margin-bottom:9px; }
+.tutorial-tooltip-kicker { color:#0f7d72; font:800 10px/1 'Microsoft YaHei',sans-serif; letter-spacing:.1em; }
+.tutorial-tooltip-step { margin-left:auto; color:#718498; font:700 10px/1 'Microsoft YaHei',sans-serif; }
+.tutorial-tooltip h2 { margin:0 0 9px; color:#112e49; font:700 21px/1.35 'Microsoft YaHei',sans-serif; }
+.tutorial-tooltip p { margin:0; color:#526a80; font:500 13px/1.75 'Microsoft YaHei',sans-serif; }
+.tutorial-tooltip-note { margin-top:12px; padding:9px 10px; border-left:3px solid #d68840; background:#fff8ee; color:#76522c; font:600 11px/1.6 'Microsoft YaHei',sans-serif; }
+.tutorial-tooltip-foot { display:flex; align-items:center; gap:8px; margin-top:16px; }
+.tutorial-tooltip-count { margin-right:auto; color:#7890a4; font:700 11px/1 'Microsoft YaHei',sans-serif; }
+.tutorial-tooltip button { height:34px; padding:0 12px; border:1px solid #cbd8e4; border-radius:5px; background:#fff; color:#344c63; cursor:pointer; font:700 11px/1 'Microsoft YaHei',sans-serif; }
+.tutorial-tooltip button:hover,.tutorial-tooltip button:focus-visible { border-color:#0f7d72; outline:2px solid #99f6e4; outline-offset:1px; }
+.tutorial-tooltip button.primary { border-color:#0f7d72; background:#0f7d72; color:#fff; }
+.tutorial-tooltip button.icon-only { width:34px; padding:0; margin-left:auto; font-size:20px; font-weight:400; }
+.tutorial-tooltip button:disabled { opacity:.4; cursor:default; }
+.tutorial-progress { display:flex; gap:5px; margin-top:14px; }
+.tutorial-progress i { flex:1; height:3px; border-radius:2px; background:#dce6ee; }
+.tutorial-progress i.done { background:#0f7d72; }
+.tutorial-progress i.current { background:#d68840; }
+
+@media (max-width:700px) {
+  .tutorial-focus { border-radius:6px; }
+  .tutorial-focus-label { display:none; }
+  .tutorial-tooltip { left:10px!important; right:auto!important; top:auto!important; bottom:calc(10px + env(safe-area-inset-bottom)); width:calc(100% - 20px)!important; max-height:calc(100dvh - 170px); overflow:auto; padding:15px; transition:none; }
+  .tutorial-tooltip::before { display:none; }
+  .tutorial-tooltip h2 { font-size:18px; }
+  .tutorial-tooltip p { font-size:12px; }
+}
+@media (prefers-reduced-motion:reduce) { .tutorial-focus,.tutorial-tooltip { transition:none; } }

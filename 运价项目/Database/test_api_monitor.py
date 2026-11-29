@@ -7,7 +7,7 @@ from ops import api_monitor
 from services.api_monitor import health_snapshot
 from transport.access_rules import authorize
 from core.api_monitor_contracts import API_EVENT_TABLE, API_EVENTS_ROUTE, API_HEALTH_ROUTE
-from core.activity_contracts import QUOTE_USAGE_TABLE
+from core.activity_contracts import ACTIVITY_INTERACTIONS_ROUTE, QUOTE_USAGE_TABLE
 
 
 class ApiMonitorTests(unittest.TestCase):
@@ -52,6 +52,46 @@ class ApiMonitorTests(unittest.TestCase):
         self.assertEqual(2, result["requests"])
         self.assertEqual(1, result["failures"])
         self.assertEqual("/api/pending/approve", result["routes"][0]["path"])
+
+    def test_business_api_usage_stays_in_monitor_without_message_center_noise(self):
+        self.connection.execute(
+            "INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,1)",
+            ("usr_admin", "admin-test", "管理员测试", "admin"),
+        )
+        self.connection.commit()
+        api_monitor.record_request(
+            self.connection, "req-notice", "GET", "/api/notices", 200, 21,
+            "usr_sales", "sales", "10.0.0.8",
+        )
+        api_monitor.record_request(
+            self.connection, "req-activity", "POST", ACTIVITY_INTERACTIONS_ROUTE, 200, 8,
+            "usr_sales", "sales", "10.0.0.8",
+        )
+        rows = [dict(row) for row in self.connection.execute(
+            "SELECT recipient_id,actor_id,title,summary,payload_json FROM account_notifications "
+            "WHERE kind='user_activity'"
+        )]
+        self.assertEqual(0, len(rows))
+        self.assertEqual(2, self.connection.execute(
+            f"SELECT COUNT(*) FROM {API_EVENT_TABLE}"
+        ).fetchone()[0])
+
+    def test_admin_api_usage_does_not_notify_itself(self):
+        self.connection.execute(
+            "UPDATE operators SET role='admin' WHERE user_id='usr_sales'"
+        )
+        self.connection.execute(
+            "INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,1)",
+            ("usr_admin", "admin-test", "管理员测试", "admin"),
+        )
+        self.connection.commit()
+        api_monitor.record_request(
+            self.connection, "req-admin", "GET", "/api/notices", 200, 7,
+            "usr_sales", "admin", "10.0.0.8",
+        )
+        self.assertEqual(0, self.connection.execute(
+            "SELECT COUNT(*) FROM account_notifications WHERE kind='user_activity'"
+        ).fetchone()[0])
 
     def test_health_snapshot_does_not_claim_database_healthy_without_probe(self):
         healthy = health_snapshot({"connected": True, "engine": "postgresql"}, 12, 45)

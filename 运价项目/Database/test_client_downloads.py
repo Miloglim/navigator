@@ -25,6 +25,8 @@ class ClientDownloadTests(unittest.TestCase):
         (self.web / "download.css").write_text("body{}", encoding="utf-8")
         self.installer = self.root / "prospecting-email-setup-0.54.0.exe"
         self.installer.write_bytes(b"installer")
+        (self.root / "prospecting-email-setup-0.54.0.exe.blockmap").write_bytes(b"blockmap")
+        (self.root / "latest.yml").write_text("version: 0.54.0\n", encoding="utf-8")
         self.manifest = {
             "manifestVersion": 1,
             "product": "prospector",
@@ -83,6 +85,22 @@ class ClientDownloadTests(unittest.TestCase):
 
         with self.assertRaises(DownloadNotFound):
             DownloadCatalog(self.root).installer(other.name)
+
+    def test_update_feed_serves_latest_yml_and_current_blockmap_only(self):
+        catalog = DownloadCatalog(self.root)
+        latest, latest_type, _ = resolve_download_asset(catalog, DOWNLOAD_FILE_PREFIX + "latest.yml", self.web)
+        blockmap, blockmap_type, _ = resolve_download_asset(
+            catalog, DOWNLOAD_FILE_PREFIX + self.installer.name + ".blockmap", self.web)
+        self.assertTrue(latest.name == "latest.yml" and "yaml" in latest_type)
+        self.assertTrue(blockmap.name.endswith(".blockmap") and "octet-stream" in blockmap_type)
+        with self.assertRaises(DownloadNotFound):
+            resolve_download_asset(catalog, DOWNLOAD_FILE_PREFIX + "old.exe.blockmap", self.web)
+
+    def test_sales_footer_hides_the_client_download_link(self):
+        html = Path("web/index.html").read_text(encoding="utf-8")
+
+        self.assertNotIn('<a href="/download" target="_blank" rel="noopener">下载客户端</a>', html)
+        self.assertNotIn('>下载客户端</span>', html)
 
 
 if __name__ == "__main__":

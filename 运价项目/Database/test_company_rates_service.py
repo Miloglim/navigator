@@ -2,16 +2,21 @@ import unittest
 
 from services.company_rates import (
     build_company_rate_request,
+    build_more_product_request,
     build_realtime_create_request,
     build_realtime_poll_request,
     build_port_match_request,
     build_carrier_match_request,
     build_city_ports_request,
+    build_geo_query_request,
     lookup_variants,
     local_mapping_profile,
     select_exact_port,
     select_exact_carrier,
+    normalize_company_rate_items,
     normalize_gateway_response,
+    port_group_input_error,
+    port_group_inputs,
     port_pairs,
 )
 
@@ -41,6 +46,19 @@ class CompanyRatesServiceTests(unittest.TestCase):
             "valid_from": 1791820800000,
             "valid_to": 1791907199999,
         })
+
+    def test_more_product_request_expands_without_item_or_schedule_filters(self):
+        request = build_more_product_request(
+            99, 101, 201, [4545], 18850, "KCB,非纺织", 198741948, 2,
+            1794499200000, 1794499200000,
+        )
+        model = request["body"]["model"]
+        self.assertTrue(request["url"].endswith("/freight_charge_api/get_more_product_list"))
+        self.assertEqual(model["carrier_id"], [4545])
+        self.assertEqual(model["item_line_id_list"], [18850])
+        self.assertEqual(model["product_id"], 198741948)
+        self.assertNotIn("itemId", model)
+        self.assertNotIn("schedule", model)
 
     def test_realtime_poll_uses_only_tasks_from_current_create_response(self):
         open_ended = build_realtime_create_request(99, 101, 201, [4550], [12], 1792166400000, None, 10000)
@@ -77,6 +95,15 @@ class CompanyRatesServiceTests(unittest.TestCase):
             normalize_gateway_response({"success": True, "code": 200})
         self.assertEqual(normalize_gateway_response({"success": True, "code": 200, "data": []}), [])
 
+    def test_single_unowned_comment_is_bound_to_its_parent_product(self):
+        rows = normalize_company_rate_items([
+            {"product_id": 198741948, "comments_list": [{"prepaidSurcharge": "LSS", "productId": None}]},
+            {"product_id": 7, "comments_list": [{"comments": "A"}, {"comments": "B"}]},
+        ])
+        self.assertEqual(rows[0]["comments_list"][0]["productId"], 198741948)
+        self.assertIsNone(rows[1]["comments_list"][0].get("productId"),
+                          "multiple unowned notes remain unassociated instead of being guessed")
+
     def test_master_matching_accepts_exact_identity_and_rejects_fuzzy_guess(self):
         self.assertEqual(build_port_match_request(99, "CNSHA")["body"]["model"]["keyword"], "CNSHA")
         self.assertEqual(build_carrier_match_request(99, "COSCO")["body"]["model"]["search_text"], "COSCO")
@@ -94,6 +121,10 @@ class CompanyRatesServiceTests(unittest.TestCase):
         self.assertEqual(select_exact_port("São Paulo", ports)["id"], 77)
         self.assertEqual(select_exact_carrier("maersk", {"id": 4550, "match_text": "MAERSK"})["id"], 4550)
         self.assertEqual(build_city_ports_request(99, 14280)["body"]["model"], {"cityId": 14280, "types": [11]})
+        self.assertEqual(
+            build_geo_query_request(99, [11], country_id=704, state_id=1423)["body"]["model"],
+            {"cityId": 0, "types": [11], "countryId": 704, "stateId": 1423},
+        )
 
     def test_input_echo_and_high_score_cannot_prove_carrier_identity(self):
         with self.assertRaises(ValueError):
@@ -136,10 +167,32 @@ class CompanyRatesServiceTests(unittest.TestCase):
             select_exact_port("CNSHG", wrong_code, shanghai["codes"], shanghai["country"],
                               shanghai["identities"])
 
+    def test_company_code_can_supply_system_suffix_when_name_tokens_agree(self):
+        profile = local_mapping_profile(
+            "Port Elizabeth(US)", "port",
+            [{"name": "Port Elizabeth(US)", "name_cn": "伊丽莎白", "country": "US",
+              "locode_ref": "USPEB", "aliases": "Elizabeth,USPEB"}],
+        )
+        company = [{"id": 1017671, "code": "USPEB", "enName": "PORT ELIZABETH,NJ", "type": 11}]
+
+        self.assertEqual(1017671, select_exact_port(
+            "USPEB", company, profile["codes"], profile["country"], profile["identities"],
+        )["id"])
+
     def test_carrier_uses_master_aliases_without_inventing_company_codes(self):
         profile = local_mapping_profile("HPL", "carrier", [{"code": "HPL", "aliases": "HAPAG-LLOYD,HLCU"}])
         self.assertIn("HAPAG-LLOYD", profile["variants"])
         self.assertEqual(local_mapping_profile("MSK", "carrier", [])['variants'][0], "MAERSK")
+
+    def test_port_group_inputs_are_rejected_but_port_canonical_names_win(self):
+        groups = [{"name": "全国基本港", "label": "全国（基本港）", "aliases": "全口岸；ALL CHINA"}]
+        ports = [{"name": "全口岸"}]
+        self.assertEqual(
+            [{"input": "全口岸", "group": "全国基本港"}],
+            port_group_inputs(["全口岸"], groups),
+        )
+        self.assertEqual([], port_group_inputs(["全口岸"], groups, ports))
+        self.assertIn("请改填标准港口", port_group_input_error(["全国基本港", "ALL CHINA"], groups))
 
 
 if __name__ == "__main__":

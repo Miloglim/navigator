@@ -243,7 +243,7 @@ function btCommitNew(t0) {
 ## 6. 统一校验规则（预检 + 全库检查共用）
 
 **规则（需求 6）**：
-- 起运港、目的港、船司、有效期 **不得为空**（有效期＝`有效期起`/`有效期止` 至少一端非空且为 `YYYY-MM-DD`）。
+- 起运港、目的港、船司、有效期 **不得为空**（有效期起、止必须同时为真实 `YYYY-MM-DD`，且起不得晚于止）。
 - 起运港、目的港、船司、航线 **必须命中主数据预设值**（港口/港群、carriers、routes），不得出现预设以外的内容。
 - 沿用既有：价格/天数必须整数（`INT_COLS`）。
 
@@ -290,14 +290,9 @@ def resolve_core(master: "Master", kind: str, rec: Dict[str, Any]) -> Tuple[Dict
     for cn in REQUIRED_BY_KIND.get(kind, ()):
         if not str(rec.get(cn) or "").strip():
             errors.append({"field": cn, "input": "", "msg": f"{cn}不得为空"})
-    # 有效期闸（仅运价强制）
+    # 有效期闸（运价、舱位均强制完整窗口；规则实现见 services/validity.py）
     if kind in VALIDITY_REQUIRED_KINDS:
-        vf, vt = str(rec.get("有效期起") or "").strip(), str(rec.get("有效期止") or "").strip()
-        if not (vf or vt):
-            errors.append({"field": "有效期", "input": "", "msg": "有效期不得为空"})
-        for cn, v in (("有效期起", vf), ("有效期止", vt)):
-            if v and not _ISO_DATE.match(v):
-                errors.append({"field": cn, "input": v, "msg": f"{cn}必须是 ISO 日期 YYYY-MM-DD"})
+        errors.extend(validity_errors(rec))
     return resolved, errors
 
 

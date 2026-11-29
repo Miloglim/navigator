@@ -1,0 +1,130 @@
+<div class="ops-tabs">
+
+
+  <button data-tab="manage" onclick="switchOpsTab('manage')">价舱管理</button>
+  <button class="active" data-tab="pending" onclick="switchOpsTab('pending')">待审核<span class="pending-dot" data-q="pending"></span></button>
+  <div class="ops-ownership" id="ops-ownership-control" hidden>
+    <span class="ops-ownership-label">条目范围</span>
+    <div class="sub-tabs" id="ops-ownership" aria-label="条目范围">
+      <button type="button" data-ownership="mine" aria-pressed="true" onclick="setOpsOwnership('mine')">我的条目</button>
+      <button type="button" data-ownership="all" aria-pressed="false" onclick="setOpsOwnership('all')">全部条目</button>
+    </div>
+  </div>
+
+</div>
+
+<!-- Manage Panel：价舱管理（航管录入的运价/舱位，卡片式管理） -->
+<div class="ops-panel" id="panel-manage">
+  <div class="mg-toolbar" aria-label="价舱管理工具栏">
+    <div class="manage-filters mg-query-row">
+      <form class="ops-id-query" onsubmit="opsIdSearch('mg');return false" aria-label="ID 查询">
+        <input type="text" id="mg-id-query" aria-label="ID 查询" placeholder="组 / 条目 ID" autocomplete="off">
+        <button class="btn-ghost" type="submit">查询</button>
+        <button class="btn-ghost" type="button" onclick="opsIdClear('mg')">清除</button>
+      </form>
+      <div class="mg-filter-fields">
+        <select id="mg-status" aria-label="条目状态"></select>
+        <select id="mg-group" aria-label="来源群"></select>
+        <div class="filter-group"><input id="mg-pol" data-ac="pol" data-nogroup="1" autocomplete="off" placeholder="起运港"></div>
+        <div class="filter-group"><input id="mg-pod" data-ac="pod" data-nogroup="1" autocomplete="off" placeholder="目的港"></div>
+      </div>
+    </div>
+    <div class="mg-mode-row">
+      <div class="mg-mode-groups">
+        <div class="pd-mode-block mg-mode-block">
+          <span class="pd-mode-label">类型</span>
+          <div class="sub-tabs">
+            <button class="active" data-mk="rates" onclick="switchManage('rates', this)">运价</button>
+            <button data-mk="space" onclick="switchManage('space', this)">舱位</button>
+          </div>
+        </div>
+        <div class="pd-mode-block mg-mode-block">
+          <span class="pd-mode-label">视图</span>
+          <div class="sub-tabs" id="mg-view-tabs">
+            <button class="active" data-v="card" onclick="mgSetView('card', this)">卡片</button>
+            <button data-v="rows" onclick="mgSetView('rows', this)">条目</button>
+          </div>
+        </div>
+      </div>
+      <div class="mg-control-actions">
+        <span class="mg-count" id="mg-count"></span>
+        <button class="btn-ghost" onclick="mgPage=1;loadManage()">刷新</button>
+      </div>
+    </div>
+  </div>
+  <div class="card-grid" id="mg-cards"></div>
+  <div class="pager" id="mg-pager"></div>
+  <div id="mg-log" style="margin-top:12px;font-size:12px;color:var(--ink-muted);line-height:1.7"></div>
+</div>
+
+<!-- Pending Panel：待审核（agent / 外部导入的条目，机械校验后人工放行入库） -->
+<div class="ops-panel active" id="panel-pending">
+  <div class="ops-pending-layout">
+  <div class="parse-result ops-pending-main">
+    <div class="zone-title">待审核
+      <button class="btn-ghost" id="pd-refresh" style="margin-left:auto" onclick="pdRefresh()">刷新</button>
+    </div>
+    <div class="pd-toolbar" aria-label="待审核工具栏">
+      <div class="manage-filters pd-query-row">
+        <form class="ops-id-query" onsubmit="opsIdSearch('pd');return false" aria-label="组、条目 ID、群名或航管查询">
+          <input type="text" id="pd-id-query" aria-label="组、数字行号、条目 ID、群名或航管查询" placeholder="组 / 数字行号 / 条目 ID、群名、航管" autocomplete="off">
+          <button class="btn-ghost" type="submit">查询</button>
+          <button class="btn-ghost" type="button" onclick="opsIdClear('pd')">清除</button>
+        </form>
+        <div class="pd-query-filters">
+          <select id="pd-status" aria-label="审核状态" onchange="PD.page=1;loadPending()">
+            <option value="awaiting" selected>待处理</option>
+            <option value="approved">已放行</option>
+            <option value="rejected">驳回日志</option>
+            <option value="all">全部状态</option>
+          </select>
+          <select id="pd-check" aria-label="校验状态" onchange="PD.page=1;loadPending()">
+            <option value="" selected>全部校验</option>
+            <option value="failed">校验未过</option>
+            <option value="passed">校验通过</option>
+          </select>
+        </div>
+      </div>
+      <div class="pd-mode-row">
+        <div class="pd-mode-groups">
+          <div class="pd-mode-block">
+            <span class="pd-mode-label">类型</span>
+            <div class="sub-tabs" id="pd-kind-tabs">
+              <button data-k="" class="active" onclick="setPdKind('',this)">全部</button>
+              <button data-k="rates" onclick="setPdKind('rates',this)">运价</button>
+              <button data-k="space" onclick="setPdKind('space',this)">舱位</button>
+            </div>
+          </div>
+          <div class="pd-mode-block" id="pd-view-control">
+            <span class="pd-mode-label">视图</span>
+            <div class="sub-tabs" id="pd-view-tabs" aria-label="待审核视图">
+              <button data-view="source" class="active" onclick="pdSetView('source')">同源</button>
+              <button data-view="entries" onclick="pdSetView('entries')">条目</button>
+            </div>
+          </div>
+        </div>
+        <div class="pd-control-actions">
+          <span class="mg-count" id="pd-count"></span>
+          <button class="btn-ghost" id="pd-sugg" onclick="pdToggleSugg()" title="港群候选：建议把港口并入某个航线分组，会改主数据，逐条人工批准">港群建议<span class="pending-dot" data-q="sugg"></span></button>
+          <button class="btn-ghost" id="pd-copy-failed" type="button" onclick="pdCopyFailedGroupIds()" title="复制当前权限范围内全部未通过来源组，每行一个组 ID">复制未通过组 ID</button>
+          <button class="btn-bulk" id="pd-bulk" onclick="pdApproveAllPassed()" title="仅放行整组都通过校验的来源消息；组内有未过或不在当前范围的条目时整组保留待审">一键放行整组已通过</button>
+        </div>
+      </div>
+    </div>
+    <div id="pd-hints-bar"></div>
+    <details id="pd-review-issues" class="pd-shortcuts" ontoggle="loadReviewIssues()"><summary class="pd-review-summary"><span id="pd-review-issues-title">解析异常</span><span id="pd-review-issues-new" class="pd-new-count" hidden></span><button id="pd-review-issues-read" class="pd-mark-read" type="button" onclick="pdMarkAllReviewIssuesRead(event)" hidden>全部标记已处理</button></summary><div id="pd-review-issues-list" class="pd-issue-list"></div></details>
+    <div class="pd-cards" id="pd-cards" style="margin-top:10px"></div>
+    <div id="pd-pager" style="display:flex;gap:8px;align-items:center;justify-content:center;margin:14px 0"></div>
+  </div>
+  <aside class="group-health-card" aria-label="群聊库健康度">
+    <header>
+      <b>群聊库健康度</b><span id="pd-group-window">近12小时</span>
+      <select id="pd-group-window-select" onchange="loadGroupStats(this.value||null,true)" aria-label="健康度时间范围">
+        <option value="">全部</option><option value="12" selected>近12小时</option><option value="24">近1天</option>
+        <option value="48">近2天</option><option value="168">近7天</option>
+      </select>
+    </header>
+    <div id="pd-group-stats" class="group-health-body"><button type="button" class="group-health-load" onclick="loadGroupStats(PD.groupHours,true)">点击加载群聊健康度</button></div>
+  </aside>
+  </div>
+</div>

@@ -58,9 +58,9 @@ def evidence(item):
     records=item['rows'];source=str((records[0].get('payload') or {}).get('消息原文') or '')
     primary=source.split('——引用',1)[0]
     media=list(dict.fromkeys(re.findall(r'mediaId=(@|\$)?([A-Za-z0-9_-]+)',primary)))
-    media=[prefix+value if prefix=='$' else value for prefix,value in media]
+    media=[prefix+value for prefix,value in media]
     if not media:
-        media=[m.lstrip('@') for m in str((records[0].get('payload') or {}).get('图片名') or '').split(',') if re.fullmatch(r'[@$]?[A-Za-z0-9_-]+',m)]
+        media=[m for m in str((records[0].get('payload') or {}).get('图片名') or '').split(',') if re.fullmatch(r'[@$]?[A-Za-z0-9_-]+',m)]
     images=[];caches=[];missing=[]
     image_dir=PROJECT/'Database/images'
     for mid in media:
@@ -87,11 +87,15 @@ def evidence(item):
             'repair_boundary':'only unreviewed Agent pending rows; no failed-row retry, approval, deletion, formal record writes or ungrounded aliases',
             'one_round_already_used':repaired or failed}
 
-def next_batch(limit):
+def next_batch(limit,message_ids=None):
     store=Store(RUNTIME/'reviews.sqlite3')
     try:
-        store.sync(group_rows(fetch_rows()))
-        batch=store.claim(limit);out=[]
+        groups=group_rows(fetch_rows());store.sync(groups)
+        source_keys=None
+        if message_ids is not None:
+            wanted=set(message_ids)
+            source_keys=[item['key'] for item in groups if item['message_id'] in wanted]
+        batch=store.claim(limit,source_keys=source_keys);out=[]
         for item in batch:
             packet=evidence(item)
             packet_path=RUNTIME/'evidence'/((item['key']+'-'+item['fingerprint'])+'.json')

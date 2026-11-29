@@ -21,6 +21,10 @@ def verify_quote_variants(test, conn):
                for service, price in [('Ipanema', 5700), ('Carioca', 5500), ('Santana', 4700)]]
     # Same port and price, but separate destination terminals must also coexist.
     records += [dict(seed, 目的码头=terminal) for terminal in ('Terminal A', 'Terminal B')]
+    # General and dangerous-goods sections are separate products even when the
+    # port, carrier, cabinet and validity are identical.
+    records += [dict(seed, 价格分类='GENERAL RATE', 海运费USD='6000'),
+                dict(seed, 价格分类='HAZ RATE', 海运费USD='9000')]
     ids = manualdb.stage_pending(conn, master, 'rates', records)
     test.assertEqual(len(ids), len(records))
     test.assertEqual(manualdb.list_pending_grouped(conn, message_id=seed['消息ID'])['total'], len(records))
@@ -38,6 +42,7 @@ def verify_quote_variants(test, conn):
     grouped = manualdb.query_grouped(conn, master, 'rates', {'message_id': seed['消息ID']})
     test.assertEqual(grouped['total'], len(records))
     test.assertEqual({g['current']['service_name'] for g in grouped['groups'] if g['current']['service_name']}, {'Ipanema', 'Carioca', 'Santana'})
+    test.assertEqual({g['current']['price_category'] for g in grouped['groups'] if g['current']['price_category']}, {'GENERAL RATE', 'HAZ RATE'})
     filtered = manualdb.query(conn, master, 'rates', {'service_name': 'Carioca'})
     test.assertEqual(filtered['total'], 1)
     test.assertEqual(filtered['rows'][0]['price_usd'], 5500)

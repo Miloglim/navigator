@@ -44,6 +44,18 @@ class QualityTests(unittest.TestCase):
                 b.sync([version]);self.assertEqual(b.claim(1),[])
                 self.assertEqual(b.status()['repaired'],2)
             finally:a.close();b.close()
+    def test_queue_claim_can_target_message_ids_without_superseding_others(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store=Store(Path(temp)/'queue.sqlite3')
+            try:
+                first=row(1);first['payload']['消息ID']='m1';first['payload']['来源群']='g'
+                second=row(2);second['payload']['消息ID']='m2';second['payload']['来源群']='g'
+                items=group_rows([first,second]);store.sync(items)
+                wanted=next(item for item in items if item['message_id']=='m2')
+                batch=store.claim(1,source_keys=[wanted['key']])
+                self.assertEqual([item['message_id'] for item in batch],['m2'])
+                self.assertEqual(store.status()['pending'],1)
+            finally:store.close()
     def test_expired_repeated_runs_stop(self):
         with tempfile.TemporaryDirectory() as temp:
             a=Store(Path(temp)/'queue.sqlite3')
@@ -69,6 +81,17 @@ class EvidenceBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);(root/'Database/images').mkdir(parents=True)
             image=root/'Database/images/$dollar_image.png';image.write_bytes(b'image')
+            with patch.object(runner,'PROJECT',root), \
+                 patch.object(runner.paths,'chat_groups',return_value=[]):
+                packet=runner.evidence(item)
+            self.assertIn(str(image.resolve()),packet['original_images'])
+
+    def test_at_prefixed_media_is_routed_to_original_image(self):
+        item=group_rows([row()])[0]
+        item['rows'][0]['payload']['消息原文']='[图片消息](mediaId=@media_image)'
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);(root/'Database/images').mkdir(parents=True)
+            image=root/'Database/images/@media_image.png';image.write_bytes(b'image')
             with patch.object(runner,'PROJECT',root), \
                  patch.object(runner.paths,'chat_groups',return_value=[]):
                 packet=runner.evidence(item)

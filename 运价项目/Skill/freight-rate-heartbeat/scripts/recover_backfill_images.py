@@ -162,7 +162,9 @@ def candidate_records(source):
             fields = {key: value for key, value in record.items() if key != "_table"}
             if not fields.get("起运港"):
                 fields["起运港"] = record_builder.GMAP[source["_slug"]]["default_pol"]
-            vf, vt, etd, ai = record_builder.vdates(fields.get("有效期船期") or "", source["t"], source["_slug"])
+            validity_kind = "rates" if record["_table"] == "rate" else "space"
+            vf, vt, etd, ai = record_builder.vdates(
+                fields.get("有效期船期") or "", source["t"], validity_kind, source["_slug"])
             fields.update({key:value for key,value in (("有效期起",vf),("有效期止",vt),("船期ETD",etd)) if value})
             if ai:
                 fields["AI判断"] = "是"

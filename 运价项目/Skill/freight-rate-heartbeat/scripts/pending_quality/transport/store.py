@@ -26,10 +26,20 @@ class Store:
             for i in items:
                 self.c.execute('INSERT OR IGNORE INTO reviews(source_key,fingerprint,status,snapshot,priority,oldest_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',(i['key'],i['fingerprint'],'pending',json.dumps(i,ensure_ascii=False),i['priority'],i['oldest_id'],now,now))
                 self.c.execute("UPDATE reviews SET priority=? WHERE source_key=? AND fingerprint=? AND status='pending'",(i['priority'],i['key'],i['fingerprint']))
-    def claim(self,limit):
+    def claim(self,limit,source_keys=None):
         now=time.time();self.c.execute('BEGIN IMMEDIATE')
         try:
-            rows=self.c.execute("SELECT * FROM reviews WHERE status='pending' AND source_key NOT IN (SELECT source_key FROM reviews WHERE status='claimed') ORDER BY priority DESC,oldest_id ASC LIMIT ?",(limit,)).fetchall()
+            query="SELECT * FROM reviews WHERE status='pending' AND source_key NOT IN (SELECT source_key FROM reviews WHERE status='claimed')"
+            args=[]
+            if source_keys is not None:
+                keys=list(dict.fromkeys(source_keys))
+                if not keys:
+                    self.c.rollback();return []
+                query+=" AND source_key IN (%s)" % ','.join('?' for _ in keys)
+                args.extend(keys)
+            query+=" ORDER BY priority DESC,oldest_id ASC LIMIT ?"
+            args.append(limit)
+            rows=self.c.execute(query,tuple(args)).fetchall()
             result=[]
             for row in rows:
                 token=secrets.token_hex(CLAIM_TOKEN_BYTES)

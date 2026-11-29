@@ -11,7 +11,7 @@ DATABASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DATABASE))
 import manual_server
 import manualdb
-from services.master_resolution import alias_list, fold_name
+from services.master_resolution import alias_list, fold_name, member_list
 from core.master_resolution_contracts import MASTER_RESOLVE_TYPES
 
 
@@ -56,7 +56,7 @@ def audit(master, rules_root, group_map=None):
     member_issues = []
     canonical_ports = {port["name"] for port in master.ports}
     for group in master.group_rows:
-        for member in alias_list(group.get("members")):
+        for member in member_list(group.get("members")):
             if member not in canonical_ports:
                 member_issues.append({"group":group["name"], "member":member,
                                       "resolution":master.name_resolver.resolve("pod",member)})

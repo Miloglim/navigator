@@ -1,0 +1,20 @@
+<section class="monitor-page">
+  <header class="monitor-head">
+    <div><div class="monitor-eyebrow">Operations / Monitoring</div><h1 class="monitor-title">运行中心</h1><div class="monitor-subtitle">DWS 拉取、解析、审核队列与水位推进的运行事实</div></div>
+    <div class="monitor-actions"><button class="btn-ghost" onclick="switchRole('sales')">返回查询</button><button class="btn-submit" onclick="loadMonitorCenter()">刷新数据</button></div>
+  </header>
+  <div>
+    <div id="monitor-kpis" class="monitor-kpis"></div>
+    <div id="monitor-error" class="monitor-error" style="display:none"></div>
+    <div class="monitor-charts">
+      <section class="monitor-chart"><div class="monitor-chart-head"><b>回执趋势</b><span>最近 12 次 DWS 拉取的返回量与新增消息</span></div><div id="monitor-trend"></div></section>
+      <section class="monitor-chart"><div class="monitor-chart-head"><b>最新分片群活跃度</b><span>按最近一次已验证回执中的 DWS 返回量排序</span></div><div id="monitor-activity"></div></section>
+    </div>
+    <section class="monitor-panel monitor-health"><div class="monitor-panel-head monitor-health-head"><div><b>识别健康度</b><span>基于库内已有待审核记录的完整审核历史，衡量自动解析的可直接放行程度</span></div><button class="btn-ghost" onclick="openHealthReview()">进入审核健康度</button></div><div id="monitor-health" class="monitor-health-grid"></div></section>
+    <div class="monitor-grid">
+      <section class="monitor-panel"><div class="monitor-panel-head"><div><b>群级拉取覆盖</b><span>每群最后一次已验证 DWS 响应与水位结果</span></div><span id="monitor-updated"></span></div><div id="monitor-groups" class="monitor-body"></div></section>
+      <section class="monitor-panel"><div class="monitor-panel-head"><div><b>待审与质量</b><span>当前队列压力与库内完整审核历史的识别质量</span></div></div><div id="monitor-quality" class="monitor-body"></div></section>
+    </div>
+    <section class="monitor-panel monitor-runs"><div class="monitor-panel-head"><div><b>最近运行回执</b><span>回执仅含摘要与哈希，不展示原始群消息</span></div></div><div id="monitor-runs" class="monitor-body"></div></section>
+  </div>
+</section>

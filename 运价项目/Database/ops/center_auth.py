@@ -10,6 +10,10 @@ class CenterAuthError(PermissionError):
     """Central authentication failed or was unavailable."""
 
 
+class CenterAuthInvalid(CenterAuthError):
+    """A single request is invalid while the central session remains usable."""
+
+
 class CenterAuthUnavailable(CenterAuthError):
     """Central identity is temporarily unavailable; preserve the local session."""
 
@@ -56,7 +60,7 @@ def _request(
         if error.code == 429:
             raise CenterAuthUnavailable("中心登录尝试过多，请稍后重试") from error
         if error.code == 400:
-            raise CenterAuthError(f"{operation}参数无效") from error
+            raise CenterAuthInvalid(f"{operation}参数无效") from error
         suffix = f"，{code}" if code else ""
         raise CenterAuthUnavailable(f"{operation}暂不可用（HTTP {error.code}{suffix}）") from error
     except (URLError, TimeoutError, OSError, ValueError) as error:

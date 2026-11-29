@@ -229,6 +229,7 @@ class RuntimeControl:
         if self.engine is not None:
             self.engine.set_workers_enabled(saved["enabled"])
             self.engine.configure_agent(saved["model"], saved["codex_exe"] or None)
+            self.concurrency = self.engine.set_concurrency(saved["concurrency"])
             self.model = saved["model"]
         if saved["dws_exe"]:
             self.dws_auth.configure(saved["dws_exe"])
@@ -333,6 +334,16 @@ class RuntimeControl:
         except Exception:
             LOG.exception("[RUNTIME] 队列摘要读取失败")
             queue = {"error": "queue summary unavailable"}
+        try:
+            quality = self.store.quality_state()
+        except Exception:
+            LOG.exception("[RUNTIME] 识别质量告警读取失败")
+            quality = {
+                "quality_alerts": [],
+                "quality_health": {"critical_count": 0, "warning_count": 0,
+                                   "backlog_total": 0, "backlog_by_stage": [],
+                                   "problem_nodes": [], "error": "quality state unavailable"},
+            }
         workers = {
             "model": config.get("model") or heartbeat.get("model") or effective["model"],
             "capacity": capacity,
@@ -372,6 +383,7 @@ class RuntimeControl:
             "workers": workers,
             "dws": self.dws_auth.snapshot(),
             "agent": agent,
+            **quality,
             "settings": {
                 "worker": {**saved["worker"], "codex_exe": saved["executables"]["codex_exe"],
                            "dws_exe": saved["executables"]["dws_exe"]},

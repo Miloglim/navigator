@@ -1,0 +1,14 @@
+{
+ "_source": "Skill/freight-rate-heartbeat/references/群聊规范/华南-中印红航线/规范.md:75",
+ "_confirmed": "2026-10-29 群规范记录，人工确认",
+ "assertions": [
+  {"id": "A1", "desc": "UNIFEEDER 段合计 9 条", "where": {"船司": "UNIFEEDER"}, "count": {"equals": 9}},
+  {"id": "A2", "desc": "Sokhna 2 条", "where": {"船司": "UNIFEEDER", "目的港": "Sokhna"}, "count": {"equals": 2}},
+  {"id": "A3", "desc": "Jeddah 1 条", "where": {"船司": "UNIFEEDER", "目的港": "Jeddah"}, "count": {"equals": 1}},
+  {"id": "A4", "desc": "Djibouti 2 条", "where": {"船司": "UNIFEEDER", "目的港": "Djibouti"}, "count": {"equals": 2}},
+  {"id": "A5", "desc": "Aqaba 2 条", "where": {"船司": "UNIFEEDER", "目的港": "Aqaba"}, "count": {"equals": 2}},
+  {"id": "A6", "desc": "Port Sudan 2 条", "where": {"船司": "UNIFEEDER", "目的港": "Port Sudan"}, "count": {"equals": 2}},
+  {"id": "A7", "desc": "引用 Week45 的 King Abdullah Port 旧价不得计入", "where": {"船司": "UNIFEEDER", "目的港": "King Abdullah Port"}, "kind": "absent"},
+  {"id": "A8", "desc": "引用里的 Chennai 旧价不得计入当前段", "where": {"船司": "UNIFEEDER", "目的港": "Chennai"}, "kind": "absent"}
+ ]
+}

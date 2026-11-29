@@ -58,7 +58,7 @@ class ProspectorAuthTests(unittest.TestCase):
         data = self.tokens()[1]['data']
         c = self.fx.connect()
         for pod, route, pol, price in (('Santos','Brazil','Shekou',100),('Brazil','Brazil','South China',200),('Posorja','ECSA','Ningbo',300)):
-            c.execute("INSERT INTO freight_items(record_type,entry_id,content_key,pod,route,pol,price_usd,container_type,carrier,valid_to,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)", ('rates','test-'+pod,'key-'+pod,pod,route,pol,price,'40HC','ZIM','2099-12-31','current'))
+            c.execute("INSERT INTO freight_items(record_type,entry_id,content_key,pod,route,pol,price_usd,container_type,carrier,valid_from,valid_to,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", ('rates','test-'+pod,'key-'+pod,pod,route,pol,price,'40HC','ZIM','2000-01-01','2099-12-31','current'))
         c.commit(); c.close()
         query = {'pod':'Santos','podExtra':json.dumps(['Brazil']),'pol':'Shekou','polExtra':json.dumps(['South China']),'terms':json.dumps(['Brazil']),'lanes':json.dumps(['Brazil']),'carrier':'zim','container':'40HQ','limit':'1','offset':'0'}
         status, response, _ = self.fx.request('/api/rates?' + urlencode(query), bearer=data['access_token'])
@@ -71,7 +71,7 @@ class ProspectorAuthTests(unittest.TestCase):
         data=self.tokens()[1]['data']
         c=self.fx.connect()
         for index,ctype in enumerate(('40HC','40HQ/HC','40NOR','40NOR/HC','20GP')):
-            c.execute('INSERT INTO freight_items(record_type,entry_id,content_key,container_type,pod) VALUES(?,?,?,?,?)',('rates','cab-'+str(index),'cab-'+str(index),ctype,'test'))
+            c.execute('INSERT INTO freight_items(record_type,entry_id,content_key,container_type,pod,valid_from,valid_to) VALUES(?,?,?,?,?,?,?)',('rates','cab-'+str(index),'cab-'+str(index),ctype,'test','2000-01-01','2099-12-31'))
         c.commit();c.close()
         for ctype,total in (('40HQ',2),('40HC',2),('40NOR',2),('40NOR/40HQ',4)):
             status,result,_=self.fx.request('/api/rates?'+urlencode({'container':ctype}),bearer=data['access_token'])
@@ -81,14 +81,15 @@ class ProspectorAuthTests(unittest.TestCase):
     def test_superseded_quotes_stay_excluded_even_when_expired_requested(self):
         data=self.tokens()[1]['data']
         c=self.fx.connect()
-        for index,status in enumerate(('当前生效','已被覆盖','已过期')):
-            c.execute('INSERT INTO freight_items(record_type,entry_id,content_key,status,valid_to) VALUES(?,?,?,?,?)',('rates','status-'+str(index),'status-'+str(index),status,'2099-12-31'))
+        for index,(status,start,end) in enumerate((('当前生效','2000-01-01','2099-12-31'),('已被覆盖','2000-01-01','2099-12-31'),('已过期','2000-01-01','2025-01-01'))):
+            c.execute('INSERT INTO freight_items(record_type,entry_id,content_key,status,valid_from,valid_to) VALUES(?,?,?,?,?,?)',('rates','status-'+str(index),'status-'+str(index),status,start,end))
         c.commit();c.close()
         for params in ({},{'valid_since':'2026-10-10'},{'status':'已被覆盖'}):
             status,result,_=self.fx.request('/api/rates?'+urlencode(params),bearer=data['access_token'])
             self.assertEqual(status,200,result)
             self.assertFalse(any(row['status']=='已被覆盖' for row in result['rows']))
-        self.assertEqual(self.fx.request('/api/rates',cookie=self.cookie)[1]['total'],3)
+        _, rows, _ = self.fx.request('/api/rates',cookie=self.cookie)
+        self.assertFalse(any(row['status'] in ('已被覆盖','已过期') for row in rows['rows']))
 
     def test_expiry_password_reset_and_forced_change_reject_existing_grant(self):
         data = self.tokens()[1]['data']
@@ -194,7 +195,7 @@ class ProspectorAuthTests(unittest.TestCase):
         manualdb.master_save(c,'ports',{'name':'Santos','kind':'pod','active':1})
         manualdb.master_save(c,'ports',{'name':'Shekou','kind':'pol','active':1})
         for index,pod in enumerate(('Santos','Santos Extra','Posorja')):
-            c.execute("INSERT INTO freight_items(record_type,entry_id,content_key,pod,route,pol,price_usd,container_type,carrier,valid_to,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)", ('rates','web-'+str(index),'web-key-'+str(index),pod,'Brazil','Shekou',100+index,'40HQ/HC','ZIM','2025-01-01','current'))
+            c.execute("INSERT INTO freight_items(record_type,entry_id,content_key,pod,route,pol,price_usd,container_type,carrier,valid_from,valid_to,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", ('rates','web-'+str(index),'web-key-'+str(index),pod,'Brazil','Shekou',100+index,'40HQ/HC','ZIM','2000-01-01','2099-12-31','current'))
         c.commit();c.close()
         query={'pod':'Santos','pol':'Shekou','carrier':'ZIM','route':'Brazil','ctype':'40HQ/HC','sort':'synced_at','direction':'desc'}
         browser=self.fx.request('/api/rates?'+urlencode(query),cookie=self.cookie)

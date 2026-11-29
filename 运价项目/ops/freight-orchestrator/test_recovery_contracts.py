@@ -183,6 +183,19 @@ class RecoveryContracts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.recheck_source(run)
 
+    def test_source_recheck_can_reopen_partial_coverage_after_rule_fix(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder)/'c.db')
+            run = store.enqueue('k-partial', 'message:g:m', {}, ['prepare','extract','inventory','coverage','submit'])
+            with store.connect() as db:
+                db.execute("UPDATE tasks SET status='SUCCEEDED',result='{}' WHERE run_id=? AND stage in ('prepare','extract','inventory')", (run,))
+                db.execute("UPDATE tasks SET status='PARTIAL_REVIEW',error='multi date' WHERE run_id=? AND stage='coverage'", (run,))
+            store.recheck_source(run)
+            tasks = {t['stage']:t for t in store.detail(run)['tasks']}
+            self.assertEqual(tasks['prepare']['status'], 'SUCCEEDED')
+            self.assertEqual(tasks['extract']['status'], 'QUEUED')
+            self.assertEqual(tasks['coverage']['status'], 'QUEUED')
+
     def test_large_image_resolves_unique_names_in_bounded_batches(self):
         class BoundedLedger(FakeLedger):
             def resolve_names(self, group, items):

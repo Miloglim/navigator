@@ -13,7 +13,9 @@ from core.activity_contracts import (
     ACTIVITY_TIMELINE_ROUTE,
 )
 from ops import user_activity
-from services.user_activity import page_open_payload, quote_usage_payload, search_properties
+from ops.company_rate_store import create_task, save_result, update_task
+from services.user_activity import (normalize_search_query_id, page_open_payload,
+                                    quote_usage_payload, search_properties)
 from transport.access_rules import authorize
 
 
@@ -50,6 +52,80 @@ class UserActivityTests(unittest.TestCase):
         self.assertEqual("usr_sales", row["user_id"])
         self.assertEqual("10.0.0.8", row["client_ip"])
         self.assertEqual({"page": "/"}, json.loads(row["properties_json"]))
+
+    def test_non_admin_activity_notifies_all_managers(self):
+        self.connection.executemany(
+            "INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,?)",
+            (
+                ("usr_super", "super-test", "超级管理员", "superadmin", 1),
+                ("usr_admin", "admin-test", "管理员", "admin", 1),
+            ),
+        )
+        self.connection.commit()
+        sales_page = {
+            "page": "/sales", "client_event_id": "page-notify-sales",
+            "_actor_id": "usr_sales", "_role": "sales", "_actor_display": "销售测试",
+        }
+        user_activity.record_page_open(self.connection, sales_page)
+        user_activity.record_page_open(self.connection, sales_page)
+        user_activity.record_page_open(self.connection, {
+            "page": "/sales", "client_event_id": "page-notify-admin",
+            "_actor_id": "usr_admin", "_role": "admin", "_actor_display": "管理员",
+        })
+        user_activity.record_quote_usage(self.connection, {
+            "action": "copied", "quote_kind": "rates", "item_count": 2, "field_type": "",
+            "_actor_id": "usr_sales", "_role": "sales", "_actor_display": "销售测试",
+        })
+        rows = [dict(row) for row in self.connection.execute(
+            "SELECT recipient_id,actor_id,kind,title,summary FROM account_notifications ORDER BY created_at"
+        )]
+        self.assertEqual(2, len(rows))
+        self.assertEqual({"usr_admin", "usr_super"}, {row["recipient_id"] for row in rows})
+        self.assertTrue(all(row["actor_id"] == "usr_sales" and row["kind"] == "user_activity" for row in rows))
+        self.assertTrue(all("复制了运价表" in row["summary"] for row in rows))
+
+    def test_activity_notifies_admins_without_superadmin(self):
+        self.connection.execute(
+            "INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,?)",
+            ("usr_admin", "admin-test", "管理员", "admin", 1),
+        )
+        self.connection.commit()
+        user_activity.record_quote_usage(self.connection, {
+            "action": "copied", "quote_kind": "rates", "item_count": 1, "field_type": "",
+            "_actor_id": "usr_sales", "_role": "sales", "_actor_display": "销售测试",
+        })
+        row = self.connection.execute(
+            "SELECT recipient_id,kind FROM account_notifications"
+        ).fetchone()
+        self.assertEqual(("usr_admin", "user_activity"), tuple(row))
+
+    def test_duplicate_notification_does_not_duplicate_for_any_manager(self):
+        self.connection.executemany(
+            "INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,?)",
+            (
+                ("usr_super", "super-test", "超级管理员", "superadmin", 1),
+                ("usr_admin", "admin-test", "管理员", "admin", 1),
+            ),
+        )
+        self.connection.commit()
+        first = user_activity._notify_managers(
+            self.connection, event_id="act-duplicate-test", event_type="page_open",
+            user_id="usr_sales", role="sales", actor_name="销售测试",
+            title="用户行为", summary="销售测试打开页面 /sales", payload={},
+            stamp="2026-10-28T16:03:00+08:00",
+        )
+        second = user_activity._notify_managers(
+            self.connection, event_id="act-duplicate-test", event_type="page_open",
+            user_id="usr_sales", role="sales", actor_name="销售测试",
+            title="用户行为", summary="销售测试打开页面 /sales", payload={},
+            stamp="2026-10-28T16:03:00+08:00",
+        )
+        recipients = [row["recipient_id"] for row in self.connection.execute(
+            "SELECT recipient_id FROM account_notifications"
+        )]
+        self.assertEqual(2, first)
+        self.assertEqual(0, second)
+        self.assertEqual(["usr_admin", "usr_super"], sorted(recipients))
 
     def test_only_intentional_business_search_is_recorded(self):
         base = {
@@ -91,6 +167,46 @@ class UserActivityTests(unittest.TestCase):
         for terms in ('invalid',json.dumps(['x'*513]),json.dumps(['x']*65)):
             with self.assertRaises(ValueError): search_properties({'_client_app':'prospector','terms':terms},'/api/rates')
 
+    def test_sales_search_joins_local_company_and_realtime_result_counts(self):
+        query_id = '7b4964f4-4b80-4a72-a1a3-5f93a173eb9d'
+        user_activity.record_sales_search(self.connection, {
+            'pol': 'Nansha', 'pod': 'Buenaventura', 'ctype': '40HQ/HC',
+            'global_query': '1', 'query_id': query_id, 'activity': 'intentional',
+            '_actor_id': 'usr_sales', '_role': 'sales', '_client_ip': '127.0.0.1',
+        }, '/api/rates_grouped', {'total': 12, 'groups': []})
+        create_task(self.connection, 'company-task', 'usr_sales', 'company', 'sig-company',
+                    {}, 100, activity_query_id=query_id)
+        save_result(self.connection, 'company-task', '1:2', [{'product_id': 1}, {'product_id': 2}], 100, 200)
+        update_task(self.connection, 'company-task', 'complete', 100)
+        create_task(self.connection, 'realtime-task', 'usr_sales', 'realtime', 'sig-realtime',
+                    {}, 100, activity_query_id=query_id)
+        save_result(self.connection, 'realtime-task', '1:2', [
+            {'result': [{'id': 1}, {'id': 2}]}, {'result': [{'id': 3}]},
+        ], 100, 200)
+        update_task(self.connection, 'realtime-task', 'complete', 100)
+
+        row = user_activity.timeline(self.connection, {'days': '7', 'category': 'query'})['data']['rows'][0]
+        self.assertEqual(row['details']['pol'], 'Nansha')
+        self.assertEqual(row['details']['pod'], 'Buenaventura')
+        self.assertEqual(row['details']['global_query'], '1')
+        self.assertEqual(row['result_counts'], {
+            'local': {'status': 'complete', 'count': 12},
+            'company': {'status': 'complete', 'count': 2},
+            'realtime': {'status': 'complete', 'count': 3},
+        })
+        event = user_activity.events(self.connection, {'days': '7'})['data']['rows'][0]
+        self.assertEqual(event['result_counts']['company']['count'], 2)
+
+    def test_search_query_id_is_bounded_and_used_for_idempotence(self):
+        query_id = '7b4964f4-4b80-4a72-a1a3-5f93a173eb9d'
+        body = {'pol': 'Nansha', 'query_id': query_id, 'activity': 'intentional',
+                '_actor_id': 'usr_sales', '_role': 'sales'}
+        self.assertTrue(user_activity.record_sales_search(self.connection, body, '/api/rates_grouped', {'total': 1})['recorded'])
+        self.assertFalse(user_activity.record_sales_search(self.connection, body, '/api/rates_grouped', {'total': 1})['recorded'])
+        self.assertEqual(normalize_search_query_id(query_id), query_id)
+        with self.assertRaises(ValueError):
+            normalize_search_query_id('bad query id')
+
     def test_admin_summary_and_event_details(self):
         user_activity.record_page_open(self.connection, {
             "page": "/", "client_event_id": "page-test-2",
@@ -112,6 +228,11 @@ class UserActivityTests(unittest.TestCase):
         self.assertEqual("销售测试", details["rows"][0]["display_name"])
 
     def test_quote_usage_records_only_allowlisted_metadata_and_joins_timeline(self):
+        self.connection.execute(
+            "INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,1)",
+            ("usr_admin", "admin-test", "管理员测试", "admin"),
+        )
+        self.connection.commit()
         result = user_activity.record_quote_usage(self.connection, {
             "action": "cell_edited", "quote_kind": "rates", "item_count": 2,
             "field_type": "price", "_actor_id": "usr_sales", "_role": "sales",
@@ -132,6 +253,9 @@ class UserActivityTests(unittest.TestCase):
                          timeline["rows"][0]["details"])
         self.assertNotIn("4500", json.dumps(timeline["rows"][0]))
         self.assertNotIn("secret", json.dumps(timeline["rows"][0]))
+        self.assertEqual(0, self.connection.execute(
+            "SELECT COUNT(*) FROM account_notifications WHERE kind='user_activity'"
+        ).fetchone()[0], "cell edits are notified from the detailed field-change event only")
         summary = user_activity.summary(self.connection, {"days": "7"})["data"]
         self.assertEqual(1, summary["events"])
         self.assertEqual(0, summary["searches"], "quote editing is not a business search")

@@ -1,4 +1,64 @@
-# 运价提取引擎 0.11.1
+# 运价提取引擎 0.26.0
+
+0.26.0 起，Worker 线程有监督补员：线程异常退出会在下一轮调度（≤10 秒）按槽位重建，并在健康快照 `worker_supervisor` 记录重启次数、时间和最近退出原因；服务不会再因为单个线程消失就长期少一个并发槽。并发上限可在工作台在线调整，扩容立即生效，缩容立即限制领取量、多余线程完成当前租约后闲置，重启后释放。同版新增 `handoff/build_manifest.py`，用于把“解析必须读到的规范文件”指纹成清单，换 Agent 时可用 `--check` 证明读到同一版本。
+
+0.25.4 起，无价现舱、停收、询舱和订舱需求有独立的事实保留路径：分类判 `noise` 时由确定性业务词纠偏；抽取和盘点可以使用 `section_role=inquiry + _table=space`；coverage 将带明确港口/航线/服务范围的 inquiry space 视为产品；抽取漏掉时可由独立盘点补回 space。参考表和“可能甩货”等预判仍不生成产品。
+
+0.25.0 起，Trace 质量告警可进入持久自动工单：`OPEN → CLAIMED → DIAGNOSED → REPLAYING → CLOSED/ESCALATED`。工单保存领取、诊断和回放事件；Codex 只读诊断并生成 `packet.json`。自动回放只允许 `agent_timeout`、`provider_throttled`、`technical_failure`、`execution_stall`，且诊断必须为技术问题；价格、港口、日期、船司和业务歧义一律转人工。安全回放按失败阶段重开该阶段及下游，已有 `pending_ids`、`submission` 或送审/读回成功回执时拒绝自动重放。只有回放后的 run 真正 `DONE` 且同类告警消失才允许 `CLOSED`；run 为 `FAILED / PARTIAL_REVIEW / NEEDS_REVIEW / MISSING` 时一律 `ESCALATED`。
+
+0.24.1 起，候选只有合法开始日、但明确截止日不存在时（例如原文 `11.16--11.31`），不再因 `day is out of range` 阻断整张报价。系统保留原文到备注、清空非法截止日、标记日期待核，并继续处理其他产品字段；不会把 `11.31` 猜成 `11.30`。非法开始日、倒置区间和多周歧义仍按原规则阻断。
+
+0.23.0 起，群级拉取回执改为消息 ID 账本：DWS 返回集合会被拆成本轮选择、已提交、已有任务、窗口外、显式跳过和延后处理，所有 ID 必须解释完后才允许对账；同一响应出现重复消息 ID 直接拒绝。群对账同时核对子任务的 messageId 集合，不再只比较数量，并汇总逐消息终态和来源/识别/读回数量。Trace 质量告警按消息轮次去重，已确认且签名未变化的告警移出活动池，显示为已确认；任务状态或错误签名变化后告警自动重开。技术问题与业务问题分开计数，历史已确认问题仍保留在轮次详情中。
+
+0.20.0 起，运行工作台新增识别质量告警：近 24 小时的 `FAILED / PARTIAL_REVIEW / NEEDS_REVIEW / HELD` 以及执行租约过期的 `RUNNING` 会按 `识别错误、识别缺失/漏项、复核驳回、归一错误、交付不完整、执行卡死` 分类。技术失败进一步从业务识别错误中拆出 `429 限流、认证失败、Agent 超时、结构化输出契约失败`，避免把模型通道问题当成识图能力不足。顶部红色告警条、`需检查` 指标和运行面板同时显示；告警可按阶段打开对应轮次，历史未结问题单独汇总，不把 partial 当正常完成。同期统一五个柜型枚举，`40GP` 与 `40HQ/HC` 同价也独立保留；复合免期按合计天数核对。
+
+0.19.4 起，覆盖检查允许同一图片上下重复段：商业身份相同、仅来源行号不同的重复格按同一产品覆盖，不再误报 partial；来源视图同时按消息和运价/舱位类型拆卡。
+
+0.19.3 起，40GP/40DC/40DV 与 40HC/HQ 统一进入 `40HQ/HC` 价格档，同时用 `柜型细分=40GP` 保留原始 40 尺子型并参与产品身份。40GP 与 40HC 不同价时会并列为两个条目并通过校验，不再互相覆盖；真正无法识别的其他柜型仍显示“柜型未识别 + 原柜型 + 价格 + 原因”。
+
+0.19.2 起，`T/T航程` 只保存非负整数；`18-25`、`18~25` 等范围不再写入整数栏，而是清空该栏并在备注保留原值，避免页面数字框显示空白但后台仍因范围值校验失败。
+
+0.19.1 起，部分交付遇到主数据未命中但原文明确的船司代码时不再清空船司；代码会保留到待审提交，先走规范名和别名唯一命中，未命中时再由台账按带溯源的新船司代码登记。`TRI` 已按人工修正证据吸收为 `TRL` 的别名。
+
+0.19.0 起，历史回补可先运行独立有效期预检，只跳过纯文本中能唯一证明已过期的消息；图片、文件、引用、日期冲突和无法证明的内容全部保留。历史批次通过独立白名单推进自己的游标，不读取或改写实时水位。
+
+0.18.7 起，独立盘点中的 `11/08/2026`、`11/14/2026 18:00` 等月/日/四位年份格式可直接归一为 ISO 日期，不再因日期格式差异阻断 coverage。
+
+0.18.6 起，多船期候选与独立盘点按每个明确 ETD 拆成单船期产品；盘价格没有实际箱量时不再默认补 `箱量=1`，箱量和箱型箱量保持原文证据。
+
+0.18.5 起，一条 `ETD 7, 8, 10, 11 NOV` 会在 coverage 前后展开为四个具体船期：候选与独立盘点都按 2026-11-07/08/10/11 四行对账，台账最终保留四条单船期产品。
+
+0.18.4 起，候选与独立盘点的来源行对齐支持 `text:n`/`text:n-m`；文本消息模型行号漂移时，只要产品键唯一匹配，就采用盘点来源范围。
+
+0.18.3 起，同一来源行由多个明确 ETD 展开出的候选会统一折叠为一个多船期产品：ETD 留空，备注保留完整日期列表，coverage 只核对同一格产品。
+
+0.18.2 起，`ETD 7, 8, 10, 11 NOV` 这类多个明确开船日不再阻断 coverage：单值 `船期ETD` 留空，备注保留 `多船期:...`，有效期和产品继续送审。代码修复后的 `PARTIAL_REVIEW` coverage 也允许按同一原证据重跑。
+
+0.18.1 起，裸 `20FT/40FT/45FT` 按柜型尺寸排除；`21FT` 及 1-30 范围内其他数字按免期。复合免期按合计天数（FT7+7=14、免柜14+7=21），免期上限为 30 天。
+
+0.16.5 起，消息开头的 `11.-7` 这类紧凑月份区间按有效期 `11 月 1 日至 7 日` 处理，不再误放进 ETD 后阻断整条消息；文本来源证据允许 `text:1-2` 连续行范围。两项修复用于恢复真实 CMA/Ningbo 和 COSCO 现舱消息，恢复结果只进待审核。
+
+0.16.4 起，宁波舱位滚动更新群的“带价现舱”按群规范执行运价 + 舱位双入：金额只写运价，同一产品另生成不带价格的舱位标记。仅限明确识别为 `现舱` 的带价候选，不把普通价格表强行扩成舱位。
+
+0.16.3 起，Trace 根列表在“全局最近 100 个批次”之外，还会保留每个群最近 5 个批次，避免长期安静或卡住的群从左侧消失。DWS 引用消息重复携带当前消息的图片 owner 时，以当前消息资源为准确认归属，不再把正常引用图片误判成元数据冲突并锁死整条群 lane。
+
+0.16.2 起，来源行证据支持连续范围 `image:1:row:9-10`；覆盖时范围内单行可作为同一候选证据，连续同产品现舱行会合并箱量并保留完整来源范围。候选源行漂移时，会按同目的港/柜型/价格/船名航次/ETD 对齐独立盘点行，并可由唯一来源行补齐目的港；完全相同的来源行产品去重。该规则修复了上海中印红等表格中模型正确合并、但证据契约拒收的问题。
+
+0.16.1 起，英文单日期支持两位年份，`31-Oct-26` 和 `7-Nov-26` 不再被区间解析器误读。独立盘点中出现 `SEA` 基准列时，`MFR`、`PSS`、`ALL IN` 及同列构成价只作为派生证据，不参与主海运费覆盖；一格多港如 `BRPEC/BRSUA/BRSSA` 在覆盖前按来源行机械展开。
+
+0.16.0 起，Trace Studio 的“来源”检查器会显示批次内群文件，列出工作表并提供解析文本预览；“打开原文件”按轮次和固化路径读取，不接受任意文件路径。`.xlsx` 不依赖浏览器插件渲染原表格，原件可打开或下载，页面内展示解析后的单元格文本。
+
+0.15.0 起，RF/40RF 冷藏箱暂不录入。抽取候选、独立盘点、coverage 和 partial delivery 会排除能确认的 RF 行；同图普通柜型继续进入待审。RF 原图和来源证据仍保留，未来启用冷藏箱时再单独扩展契约。
+
+0.14.3 起，Karachi 的 OCR 变体 `KARACHI S`、`KARACHI-S`、`KARACHI K`、`KARACHI(S),PAKISTAN`、`PKKHI` 在字段归一和覆盖比较前统一折叠为标准港 `Karachi`，并清除 S/K 目的码头。该规则全局生效，不再要求业务选择 South/K 码头。
+
+0.14.2 起，数字日期允许使用中文日/号后缀，例如 `11.6号`、`11.10号`、`2026.11.6日`。这些写法在 ETD 字段中先机械去除单位后缀再转 ISO，不再因日期格式差异把已经识别的产品从 partial delivery 中排除。
+
+0.14.1 收紧后的覆盖匹配允许更具体的价格分类覆盖盘点中的一般分类（如“偏点收货”覆盖“收货”），并支持 `10-29晚1` 这类带航次时段后缀的明确日期，避免已提交主价被误记为 partial 或漏行。
+
+0.14.0 起，抽取和独立盘点都显式输出 `目免`。`Free time / Freetime / FT / 目免 / 免柜 / 免箱` 后紧邻的明确整数天数由 Agent 识读，并在台账转换前做确定性兜底；`FT 4+12` 取首个免期 4、完整原文留备注。多值冲突、并列免期、局部条款未绑定产品或只有费用/72小时时效时留空，不猜。全文兜底只用于同一船司/港口/船期/服务/码头/船名航次的产品多柜型；不同目的港或重复同柜型不共享免期，也不覆盖已有明确值。
+
+0.12.3 起，覆盖检查不再要求候选与独立盘点的全部维度逐字相同：盘点明确写出的字段必须匹配，盘点缺失的 ETD 等细化维度允许由候选补足；候选使用已登记港群时可覆盖同一盘点的成员港，但群外港口和没有任何盘点依据的候选仍会失败。单周日期补充 `W45`、`week45` 写法，中文日期补充“号/省略日”写法，英文日期补充带年份、时间和星期注记的常见形式。XLSX/XLSM 文件改用标准库 ZIP/XML 解析，不再依赖 `openpyxl`。
 
 0.11.1 起，Trace 生产树固定为一群一行，不会因为每次拉取或历史批次而重复增加群记录。当前轮次和历史待检查轮次挂在同一个群下，历史问题通过“历史待检查批次”入口查看；群行单独显示最近一次成功拉取时间，尚未拉取和正在拉取使用明确文案，不用创建时间冒充。点选消息子轮次后群列表保持展开，并用独立选中态标出当前条目；群节点显示动态工作阶段，消息子项显示可读摘要、拉取时间、消息时间以及“已完成/已入库/当前阶段”状态。选中消息以详情任务状态覆盖可能滞后的群摘要，`WORKING / COMPLETED / INGESTED` 在左树、标题、链路节点和待审输出使用同一口径。顶部混合状态筛选改称“处理中”，实时队列计数排除已取消历史回填。右侧用“上次水位 → 本次拉取 → 当前水位”三级时间线替代技术 ID，完整展示拉取范围、消息时间范围和未推进原因。单群“立即解析”会持久保存所选群，手动触发合并同群未开始轮次后置顶队列，前端打开新任务并明确提示已入队等待 Worker。
 
@@ -32,6 +92,8 @@ python orchestrator.py stop-service
 
 群阶段：pull → fanout → reconcile → watermark。每条消息独立持久子轮次：prepare → classify → vision（有图才执行）→ extract → inventory → coverage → audit → normalize → validate → submit → readback。父轮次等待子轮次时不占worker；同群后轮不能越过前轮。默认并发3，租约120秒，10秒续期；基础设施3次尝试，30秒间隔；业务最多一次来源重读。业务失败会把已识别产品写成带“部分解析待核”标记的待审行并逐条读回，再写精确 review issue；没有可用产品时仍写可见待核。回执确认后子轮次进入 `PARTIAL_REVIEW_COMPLETE`，下游完整解析阶段软跳过，父批次可正常对账并推进水位；该终态不证明解析完整，也不自动放行。
 
+fanout 自身是机械拆消息阶段，不是大模型阶段。0.16.5 起，fanout 业务失败会保留成功 pull 结果并自动重试两次，恢复指导会传给后续所有模型阶段；重试期间同群下一轮可以先 pull。两次重试仍失败时，原始消息逐条写入待审核的“待核问题”，父批次以 `PARTIAL_REVIEW_COMPLETE` 收口，不再让新拉取永久停在 `QUEUED`。归属不确定的图片只展示、不解析。
+
 原文、引用原文、真实时间、发送人ID和消息ID保留。原图先取得唯一文件并复制到轮次快照，逐阶段核对SHA256；引用图片使用图片所属原消息ID下载。群知识包含全局文件、共享规范、本群规范和知识。独立盘点不看解析结果；机械覆盖先权威解析港口名称和机械转换日期，再逐产品对账。相同报价的运价/舱位字段并集只产生一行，冲突不合并。
 
 台账写入仅预校验→POST /api/pending（保留其他来源与已存在来源行）。回执不明确时下次先查询实际条目，只补缺项；读回核对台账自身产品指纹和原文来源，不能用条数凑覆盖。预校验不通过的源事实可送入待审核，不能自动放行。读回完毕才锁内比较原水位并提交，任何并发变化都保留原交付回执而不越过。
@@ -39,8 +101,6 @@ python orchestrator.py stop-service
 Worker 默认模型 gpt-6-sol；gpt-5.6-luna 在真实报价测试多次产生空价、重复行和船期扩张，未用于正式接管。保留用户配置的提供方，不输出凭据、不使用 `--ignore-user-config`。整个服务用 OS 文件锁保证单实例；每个 Agent 阶段仍启动独立 Codex 子进程，模型或命令异常不会改写已持久化来源和队列。
 
 当前 Codex CLI/提供方可能不支持 `--output-schema`。Agent 不再依赖该参数，而是把同一 JSON Schema 嵌入只读 Prompt，严格解析最终 JSON，再由本地 `validate_schema` 做字段和类型校验。认证失败只从 stderr 的明确 401/403 标记识别，不能搜索长 Prompt，以免业务文本中的“401/403”造成误报。
-
-监控入口：[Agent工作监控台](http://127.0.0.1:8796/) → 采集编排。同源只读展示父子轮次、阶段、失败、回执和水位；默认隐藏开发验收轮次，可勾选显示。显示“处理完成”代表已送审对账，是否放行以台账人工审核为准。是否接管及worker存活均从实际标记/心跳读取。
 
 审查工作台：[Trace Studio](http://127.0.0.1:8797/studio)。页面以可拖拽、滚轮缩放的无限画布为主体，生产树只作为入口；轮次标题、进度、恢复操作和高密度监测明细集中在画布右侧浮动工作坞，不占用画布下方空间。悬停节点时在节点旁显示单一综合列表，集中呈现状态、耗时、尝试次数、阶段指标、摘要和异常；列表鼠标穿透，移开即收起，不会阻挡节点点击。中央 Trace Map 使用节点和动态曲线表达证据、AI 阶段、机械门禁与待审输出，群级轮次会展开消息分支；右侧用紧凑键值行、阶段指标、异常块和事件摘要展示详情，来源、证据、输出和事件通过标签切换。SSE 先发 `sync_ready` 序号，再以全局 event seq 通知变化；浏览器使用 `Last-Event-ID` 自动续传，整页所有组件从同一轮次快照原子刷新。恢复操作只允许既有 `resume`、`recheck_inventory`、`recheck_source`，经 `/api/trace/action` 提交。
 
@@ -56,16 +116,33 @@ Worker 默认模型 gpt-6-sol；gpt-5.6-luna 在真实报价测试多次产生�
 python orchestrator.py enqueue-production --shard A --trigger-key unique-trigger
 python orchestrator.py enqueue-production --shard A --only <slug> --message-id <oldest-message-id> --trigger-key unique-canary
 python orchestrator.py enqueue-history --only <slug> --history-start "2026-10-19 00:00:00" --history-end "2026-10-22 17:36:00" --batch-size 3 --trigger-key unique-history
+python orchestrator.py enqueue-history --only <slug> --history-start "2026-10-21 00:00:00" --history-end "2026-10-30 23:59:59" --batch-size 3 --message-plan ops/reports/history-20261021-20261030/preflight.json --trigger-key unique-history
+python preflight_history_validity.py
+python continue_history_backfill.py --batch-size 3
 python orchestrator.py service --codex <既有CodexCLI> --dws <既有DWSCLI>
 python orchestrator.py start-service --codex <既有CodexCLI> --dws <既有DWSCLI>
 python orchestrator.py service-status
 python orchestrator.py stop-service
+python orchestrator.py issue-scan
+python orchestrator.py issue-list
+python orchestrator.py issue-show --id <工单ID>
+python orchestrator.py issue-process --auto --invoke --repair --id <工单ID>
+python orchestrator.py issue-reconcile --scan
 python orchestrator.py resume --run-id <失败轮次>
 python orchestrator.py resume --run-id <覆盖失败轮次> --recheck-inventory
 python -m unittest test_schedule test_service_control test_runtime_control test_production test_orchestrator -v
 ```
 
+Trace 的 Windows 自启动与巡检由 `FreightOrchestratorWatchdog` 管理。任务必须注册在当前 YQN 交互式会话，不能改到 SYSTEM，否则 Codex、DWS 和用户级授权路径可能不可用。登录后 30 秒检查一次，之后每 5 分钟探测 8797 `/api/health`；健康时直接退出，异常时才调用既有 `start-service`。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ops\freight-orchestrator\register-watchdog-task.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ops\freight-orchestrator\register-watchdog-task.ps1 -Apply
+```
+
 resume只重启失败阶段，不抹掉成功产物。recheck-inventory仅用于已定位和修复执行规则后的维护恢复，不自动追加业务重读预算。人工编辑/已审核产品存在差异时读回阻止自动覆盖，需维护处理。
+
+`issue-process` 的自动回放不是业务修复入口：它只恢复可证明未送审的技术失败阶段；`--repair` 不表示自动修改价格、港口、日期或主数据。真实端到端关闭要求 Worker 实际完成回放且原告警消失，未满足前不会把工单伪装成 `CLOSED`。
 
 2026-10-12恢复补充：`resume --run-id <轮次> --reread-source`仅用于代码/契约已修复且未送审的coverage/audit/normalize失败轮次；重新执行extract及后续阶段，保留prepare/原图/源消息、历史阶段产物和已消耗的业务重读预算。已送审或正在运行的轮次拒绝重读。此维护入口不由自动触发调用。
 
@@ -75,7 +152,7 @@ resume只重启失败阶段，不抹掉成功产物。recheck-inventory仅用于
 
 原图下载归属取DWS资源的 `download.arguments.message-id`；历史排队源在prepare阶段从父轮次原始pull回执重建归属，验证原文、时间和资源集合一致，只改图片owner并保存恢复回执。回复业务消息ID不改变。失败通知网络异常记录日志，但不能杀死执行线程、留下“只有健康心跳”的假在线。
 
-8796监控汇总完整真实生产队列，与最近100条列表分开；历史验收轮次不计入生产阻塞。worker心跳在线、业务执行、阻塞、等待与空闲分别展示。
+旧 8796 Agent 监控已弃用，不再由自启动或恢复脚本唤醒。完整生产队列、Worker 心跳和业务状态统一在 8797 Trace Studio 查看。
 
 边界：永久失败会阻塞该群水位，但常驻服务和其他群继续工作；恢复需先修正具体原因，再 resume。尚未引入无依据的强制 DONE/自动批准。
 

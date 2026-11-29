@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +22,17 @@ BACKUP_DIR = ROOT / "backup"
 STATUS_FILE = Path(__file__).resolve().parent / "postgres-backup-status.json"
 PG_BIN = Path(os.environ.get("PG_BIN", r"C:\Program Files\PostgreSQL\18\bin" if os.name == "nt" else "/usr/bin"))
 KEEP = 7
+STARTUP_BACKUP_ENV = "FREIGHT_STARTUP_BACKUP"
+STARTUP_BACKUP_REQUIRED = "required"
+STARTUP_BACKUP_DISABLED = "disabled"
+DEFAULT_STARTUP_BACKUP = STARTUP_BACKUP_DISABLED
+
+
+def startup_backup_mode(env: Mapping[str, str] = os.environ) -> str:
+    value = (env.get(STARTUP_BACKUP_ENV, DEFAULT_STARTUP_BACKUP) or "").strip().lower()
+    if value not in {STARTUP_BACKUP_REQUIRED, STARTUP_BACKUP_DISABLED}:
+        raise RuntimeError(f"{STARTUP_BACKUP_ENV} 只允许 required 或 disabled")
+    return value
 
 
 def pg_tool(pg_bin: Path, name: str) -> Path:

@@ -2,6 +2,19 @@ import unittest
 from services.submission_coverage import compare_submission, assess_receipt, duplicate_match_fingerprint, fingerprint
 
 class SubmissionCoverageTests(unittest.TestCase):
+    def test_duplicate_match_ignores_volatile_partial_metadata_and_source_values(self):
+        partial = {'起运港': 'Shekou', '目的港': 'Istanbul', '海运费USD': '4300',
+                   '备注': '基础说明;来源行=image:row:4;原始起运港=DA CHAN BAY',
+                   '_source_row': 'image:row:4', 'partial_review': True,
+                   'message_partial_review': True}
+        delivered = {'起运港': 'Shekou', '目的港': 'Istanbul', '海运费USD': '4300',
+                     '备注': '基础说明', 'partial_review': False,
+                     'message_partial_review': False}
+        self.assertEqual(duplicate_match_fingerprint('rates', partial),
+                         duplicate_match_fingerprint('rates', delivered))
+        self.assertNotEqual(duplicate_match_fingerprint('rates', {**partial, '海运费USD': '4400'}),
+                            duplicate_match_fingerprint('rates', delivered))
+
     def records(self):
         return [{'消息ID':'same','来源群':'group','目的港':'port-'+str(i),'海运费USD':100+i,'柜型':'20GP'} for i in range(12)]
     def test_one_missing_is_not_hidden_by_message_presence(self):

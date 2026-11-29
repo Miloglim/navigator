@@ -7,11 +7,13 @@ from datetime import date
 from html import escape
 from html.parser import HTMLParser
 from core.notice_contracts import (NOTICE_TITLE_MAX, NOTICE_TAG_MAX, NOTICE_TAG_COUNT_MAX,
-    NOTICE_HTML_MAX, NOTICE_IMAGE_MAX, NOTICE_IMAGE_COUNT_MAX, NOTICE_SCOPE_MAX)
+    NOTICE_HTML_MAX, NOTICE_IMAGE_MAX, NOTICE_IMAGE_COUNT_MAX, NOTICE_SCOPE_MAX,
+    NOTICE_WEEKLY_IMAGE_PATTERN)
 from core.contracts import ADMIN_ROLES
 
 TAGS = frozenset({'p','div','br','strong','b','em','i','u','s','strike','ul','ol','li',
-                  'blockquote','h2','h3','pre','span','a','img','font'})
+                  'blockquote','h2','h3','pre','span','a','img','font',
+                  'table','thead','tbody','tr','th','td'})
 VOID = frozenset({'br','img'})
 BLOCKED = frozenset({'script','style','svg','math','iframe','object','embed','template'})
 ALIGNMENTS = frozenset({'left','center','right'})
@@ -36,6 +38,8 @@ def notice_expiry(value, today):
 
 
 def safe_image(src):
+    if re.fullmatch(NOTICE_WEEKLY_IMAGE_PATTERN, src):
+        return src
     match = re.fullmatch(r'data:image/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=\r\n]+)', src)
     if not match:
         raise ValueError('图片只允许粘贴或上传 PNG、JPEG、GIF、WebP')
@@ -94,6 +98,10 @@ class RichText(HTMLParser):
             if self.images > NOTICE_IMAGE_COUNT_MAX:
                 raise ValueError('每条公告最多 8 张图片')
             rendered += ' src="' + escape(safe_image(attrs.get('src') or ''), quote=True) + '" alt="公告图片"'
+        if tag == 'td':
+            label = (attrs.get('data-label') or '').strip()
+            if label and len(label) <= 24:
+                rendered += ' data-label="' + escape(label, quote=True) + '"'
         self.output.append('<' + tag + rendered + '>')
         if tag not in VOID:
             self.stack.append(tag)
@@ -217,7 +225,7 @@ def pin_transition(state, action, role, owner):
     if not owner and role not in ADMIN_ROLES:
         raise PermissionError('只能修改本人公告的置顶状态')
     if action == 'request':
-        return 'pending' if role == 'sales' else 'approved'
+        return 'approved' if role in ADMIN_ROLES else 'pending'
     if action == 'unpin':
         return 'none'
     raise ValueError('未知置顶操作')

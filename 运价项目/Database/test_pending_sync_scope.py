@@ -41,6 +41,8 @@ class PendingSyncScopeTests(unittest.TestCase):
                                             [anchor, sibling, other_message, other_group, other_kind],
                                             anchor_id=anchor, actor='test')
         self.assertEqual(result['synced'], 1)
+        self.assertEqual([row['id'] for row in result['synced_rows']], [sibling])
+        self.assertIn('check_status', result['synced_rows'][0])
         for pid in (anchor, other_message, other_group, other_kind):
             row = self.conn.execute('SELECT payload FROM pending_records WHERE id=?', (pid,)).fetchone()
             self.assertEqual(json.loads(row['payload'])['发送人'], 'Before')
@@ -61,6 +63,29 @@ class PendingSyncScopeTests(unittest.TestCase):
         self.assertFalse(manualdb.scan_sync_targets(self.conn, '发送人', 'Before', 'After')['ok'])
         self.assertFalse(manualdb.sync_pending_field(self.conn, self.master, '发送人',
                                                     'Before', 'After', [anchor])['ok'])
+
+    def test_empty_value_is_a_syncable_change(self):
+        anchor = self.add('Clear-value')
+        sibling = self.add('Clear-value', container='40HQ/HC')
+        preview = manualdb.scan_sync_targets(
+            self.conn, '发送人', 'Before', '', exclude_id=anchor)
+        self.assertEqual(preview['ids'], [sibling])
+        result = manualdb.sync_pending_field(
+            self.conn, self.master, '发送人', 'Before', '', [sibling],
+            anchor_id=anchor, actor='test')
+        self.assertEqual(result['synced'], 1)
+        payload = json.loads(self.conn.execute(
+            'SELECT payload FROM pending_records WHERE id=?', (sibling,)).fetchone()['payload'])
+        self.assertEqual(payload['发送人'], '')
+
+        strict = manualdb.update_pending(
+            self.conn, self.master, anchor, {'柜型': ''}, actor='test')
+        self.assertTrue(strict['ok'])
+        self.assertEqual(strict['rejected'], [])
+        anchor_payload = json.loads(self.conn.execute(
+            'SELECT payload FROM pending_records WHERE id=?', (anchor,)).fetchone()['payload'])
+        self.assertEqual(anchor_payload['柜型'], '')
+        self.assertEqual(strict['check_status'], 'failed')
 
 
 if __name__ == '__main__':

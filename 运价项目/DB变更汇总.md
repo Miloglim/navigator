@@ -4,6 +4,40 @@
 
 ---
 
+## 2026-10-29（公司数据库三 schema 拆分；未改运价业务数据）
+
+**缘由**：公司已创建 `prospector` 与 `navigator` schema，需把原集中在 `public` 的两产品业务表按职责分开，共享身份继续留在 `public`。
+
+**改动**：DMS 工单 `28630577` 将 32 张 Prospector 表移入 `prospector`，40 张 Navigator 表移入 `navigator`，并迁移各表所属序列；表结构、约束、索引和业务数据内容不变。Navigator Compose 与连接配置新增 `FREIGHT_POSTGRES_SCHEMA=navigator`，运行时搜索路径为 `navigator,public`。
+
+**验证**：迁移后仍为 89 张表、379 个约束、219 个索引、16 个序列；Navigator DSN/schema 单测 6 项通过。容器仍未在公司服务器实跑。
+
+**回退**：使用 Prospector 仓库的 `company-postgres-schema-rollback.sql` 把两产品业务表移回 `public`，并撤回 `FREIGHT_POSTGRES_SCHEMA` 配置。已有业务数据时不得直接重建数据库。
+
+---
+
+## 2026-10-28（部署切到公司共用 public 数据库；未改运价业务数据）
+
+**缘由**：公司只提供一个 `milogin_center` PostgreSQL 数据库和一个应用账号，Prospector 与 Navigator 需要部署到同一库的 `public`。
+
+**改动**：Navigator Compose 默认连接外部公司数据库，本地 `postgres` 服务移入 `local-db` profile；数据库名改为 `milogin_center`。API、编排器和迁移任务分别使用 `navigator-api`、`navigator-orchestrator`、`navigator-ledger-migrate` 连接名称。Prospector 仓库的统一 bootstrap 已合并 Navigator 当前 40 张表、2 个视图，联合空库验证为 89 张表和 2 个视图。
+
+**验证**：联合建表脚本在全新隔离 PostgreSQL 完整导入；Prospector 全量中心测试通过。当前机器没有 Docker CLI 和可运行的本机 Python，尚未实跑容器与 Navigator Python 测试。
+
+**回退**：撤回 Compose 外部数据库配置并恢复上一版容器；数据库尚无真实业务写入时可直接停止容器。已有业务数据后不得回退重建数据库，必须先备份并按表迁移回退。
+
+---
+
+## 2026-10-27（公司查价任务关联用户查询编号；未改运价业务数据）
+
+**缘由**：管理员行为记录需要把一次主动查询下返回的钉钉群聊运价、公司内询和船司线上结果归到同一记录，并展示三类数量。
+
+**改动**：`company_rate_tasks` 新增 `activity_query_id TEXT NOT NULL DEFAULT ''` 及索引。新任务保存网页生成的查询编号；历史任务默认空值，不改写。管理员时间线读取时按账号和查询编号聚合服务端任务结果，浏览器不上报结果数量。正式 PostgreSQL 在 2026-10-27 13:08 的受控启动中完成幂等加列。
+
+**验证**：隔离 PostgreSQL 三路计数专项通过；正式时间线读取返回 `local/company/realtime` 三类结构。升级前备份为 `Database/backup/freight-postgres-20261027-130757.dump`，启动日志记录已校验。
+
+**回退**：停用新版本并恢复上述备份；或先删除读取聚合与公司任务写入逻辑，再删除该列和索引。历史空值不会改变原任务归属、缓存签名、公司价格或销售运价。
+
 ## 2026-10-21（新增中心成长同步 outbox；未改运价业务数据）
 
 **缘由**：中心成为共享昵称、头像、经验和成长投影唯一真源。Navigator 业务经验仍需先作为本地不可变事件保存，再可靠补传中心，避免中心短暂离线时丢事件。

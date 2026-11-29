@@ -1,0 +1,7 @@
+{
+ "_source": "Skill/freight-rate-heartbeat/references/群聊规范/宁波-东南亚询价群/规范.md:162",
+ "_confirmed": "2026-11-27 群规范记录：客户询价，按非产品驳回并保留原文",
+ "assertions": [
+  {"id": "A1", "desc": "纯询价消息不生成任何运价或舱位", "count": {"equals": 0}}
+ ]
+}

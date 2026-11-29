@@ -44,7 +44,7 @@
 
 ## 5. 库结构标准（本仓库现状，新库按此建）
 
-- 价格/天数列 `freight_usd / price_usd / free_days / dead_freight / transit_days` = **INTEGER + 非负 CHECK**（既能数值排序又挡脏值）。
+- 价格/天数列 `freight_usd / price_usd / free_days / dead_freight / transit_days` = **INTEGER + 非负 CHECK**（既能数值排序又挡脏值）。`dead_freight_currency` 单独保存亏舱费币种，默认 USD，不得复用海运费币种列。
 - `valid_from / valid_to` = **ISO 日期 CHECK**。
 - `origin` = **NOT NULL DEFAULT 'manual'**（本库是人工台账；`heartbeat` 是云端旧版遗留值，不要带回）。
 - 内容指纹 `content_key` UNIQUE 幂等；留痕 `supersedes` 指回旧行、旧行标 `status='已被覆盖'`。

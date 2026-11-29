@@ -44,6 +44,14 @@
 | `青岛-东南亚群` | 青岛-东南亚群 | `qingdao_seasia` | 青岛 |
 | `宁波-东南亚询价群` | 宁波--东南亚询价群 | `ningbo_seasia` | 宁波 |
 | `东南亚航线-华南航销群` | 东南亚航线-华南航销群 | `huanan_seasia_sales` | 华南基本港 |
+| `上海拉美` | 拉美拉美,海外销售最美(上海批量来~价格来~) | `shanghai_latam` | 上海 |
+| `MESA-上海中印红询价群` | MESA-上海中印红询价群 | `mesa_shanghai_cimred` | 上海 |
+| `黑海+以色列价格更新群` | 黑海+以色列 价格更新群 | `black_sea_israel_price` | 全国基本港 |
+| `YQN Overseas Unit + Thailand + Malaysia拉美沟通群` | YQN Overseas Unit / Thailand + Malaysia拉美沟通群 | `yqn_overseas_thailand_malaysia_latam` | 不设 |
+| `上海出口-东南亚航线-华东华南华北华中销售` | 上海出口-东南亚航线-华东华南华北华中销售 | `shanghai_export_seasia_sales` | 上海 |
+| `天津-东南亚航线报价群` | 天津 东南亚航线报价群 | `tianjin_seasia_quote` | 天津 |
+| `青岛非洲报价群` | 青岛非洲报价群 | `qingdao_africa_quote` | 青岛 |
+| `天津-澳洲-非洲运价群` | 天津 澳洲 非洲运价群 | `tianjin_australia_africa_quote` | 天津 |
 
 ## 每个目录的文件
 

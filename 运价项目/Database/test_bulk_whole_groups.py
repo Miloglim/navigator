@@ -111,6 +111,26 @@ def verify_stale_noninteger_field_skips_group(test, conn):
     test.assertEqual(conn.execute("SELECT COUNT(*) FROM freight_items").fetchone()[0], 0)
 
 
+def verify_dead_freight_currency_release(test, conn):
+    seed(conn)
+    db.invalidate_master()
+    master = db.get_master(conn)
+    for kind in ("rates", "space"):
+        pid = stage(conn, master, "dead-freight-currency-" + kind, kind=kind)
+        result = db.update_pending(conn, master, pid, {
+            "亏舱费": "300",
+            "亏舱费币种": "CNY",
+        }, kind=kind, actor="fixture", commit=True)
+        test.assertTrue(result["ok"], result)
+        test.assertEqual(result["check_status"], "passed", result)
+        released = db.approve_pending(conn, master, pid, reviewed_by="fixture")
+        test.assertTrue(released["ok"], released)
+        row = conn.execute(
+            "SELECT dead_freight,dead_freight_currency FROM freight_items ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        test.assertEqual((row["dead_freight"], row["dead_freight_currency"]), (300, "CNY"))
+
+
 def verify_ownership_gate(test, conn):
     seed(conn)
     for name in ("Alice", "Bob"):
@@ -154,10 +174,11 @@ def verify_partial_group_is_not_bulk_approved(test, conn):
 
 
 def verify_passed_partial_groups_are_released(test, conn):
+    """Partial/edited labels stay releasable; only failed siblings block."""
     seed(conn)
     db.invalidate_master()
     master = db.get_master(conn)
-    for index in range(20):
+    for index in range(10):
         message_id = f"partial-prefetch-{index}"
         first = stage(conn, master, message_id)
         second = stage(conn, master, message_id, "40HQ/HC")
@@ -166,12 +187,19 @@ def verify_passed_partial_groups_are_released(test, conn):
             payload.update({"partial_review": True, "message_partial_review": True})
             conn.execute("UPDATE pending_records SET payload=? WHERE id=?",
                          (json.dumps(payload, ensure_ascii=False), pid))
+    for index in range(10):
+        message_id = f"edited-prefetch-{index}"
+        first = stage(conn, master, message_id)
+        stage(conn, master, message_id, "40HQ/HC")
+        conn.execute("UPDATE pending_records SET edit_log=? WHERE id=?",
+                     (json.dumps([{"actor": "agent", "field": "目的港", "old": "", "new": "Mundra"}]), first))
     conn.commit()
     with patch.object(db, "_load_pending_source_rows", wraps=db._load_pending_source_rows) as preload:
         result = db.approve_all_pending(conn, master, reviewed_by="bulk-fixture")
     preload.assert_called_once()
     test.assertEqual(result["approved"], 40)
-    test.assertEqual(result["skipped"], [])
+    test.assertEqual(result["approved_groups"], 20)
+    test.assertEqual(result["held_by_group"], 0)
     test.assertEqual(conn.execute("SELECT COUNT(*) FROM freight_items").fetchone()[0], 40)
 
 
@@ -219,6 +247,33 @@ def verify_http_bulk(test, connect):
             thread.join()
 
 
+def verify_duplicate_content_key_batch(test, conn):
+    seed(conn)
+    db.invalidate_master()
+    master = db.get_master(conn)
+    first = stage(conn, master, "duplicate-content-key", "20GP")
+    duplicate_entry = db.new_entry_id()
+    conn.execute(
+        "INSERT INTO pending_records(publisher_id,entry_id,kind,payload,origin,resolved,action,target_key,"
+        "check_status,errors,warnings,review_status,final_key,reviewed_by,reviewed_at,note,created_at) "
+        "SELECT publisher_id,?,kind,payload,origin,resolved,action,target_key,check_status,errors,warnings,"
+        "review_status,final_key,reviewed_by,reviewed_at,note,created_at FROM pending_records WHERE id=?",
+        (duplicate_entry, first),
+    )
+    conn.commit()
+    ids = {row["id"] for row in conn.execute(
+        "SELECT id FROM pending_records WHERE review_status='awaiting' AND kind='rates'")}
+    test.assertEqual(len(ids), 2, "fixture must contain two identical pending products")
+    result = db.approve_all_pending(conn, master, reviewed_by="bulk-fixture")
+    test.assertEqual(result["approved"], 2, result)
+    test.assertEqual(result["approved_groups"], 1, result)
+    test.assertEqual(conn.execute("SELECT COUNT(*) FROM freight_items").fetchone()[0], 1,
+                     "identical content keys must collapse to one production record")
+    rows = list(conn.execute("SELECT id,final_key FROM pending_records WHERE id IN (?,?) ORDER BY id", tuple(sorted(ids))))
+    test.assertEqual([row["final_key"] for row in rows], [rows[0]["final_key"]] * 2,
+                     "both source rows should retain the same confirmed production key")
+
+
 class WholeGroupBulkTests(unittest.TestCase):
     def setUp(self):
         self.conn = sqlite3.connect(":memory:")
@@ -238,13 +293,16 @@ class WholeGroupBulkTests(unittest.TestCase):
     def test_stale_noninteger_field_skips_group(self):
         verify_stale_noninteger_field_skips_group(self, self.conn)
 
+    def test_dead_freight_currency_releases_for_rates_and_space(self):
+        verify_dead_freight_currency_release(self, self.conn)
+
     def test_ownership_does_not_cut_a_group(self):
         verify_ownership_gate(self, self.conn)
 
-    def test_partial_group_requires_individual_confirmation(self):
+    def test_partial_group_with_failed_member_stays_held(self):
         verify_partial_group_is_not_bulk_approved(self, self.conn)
 
-    def test_passed_partial_groups_use_one_prefetch(self):
+    def test_edited_or_partial_groups_remain_bulk_eligible(self):
         verify_passed_partial_groups_are_released(self, self.conn)
 
     def test_http_count_matches_release(self):
@@ -258,6 +316,9 @@ class WholeGroupBulkTests(unittest.TestCase):
             db.init_schema(connection)
             connection.close()
             verify_http_bulk(self, connect)
+
+    def test_duplicate_content_key_in_batch_is_idempotent(self):
+        verify_duplicate_content_key_batch(self, self.conn)
 
 
 if __name__ == "__main__":

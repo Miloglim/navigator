@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 from freight_flow.transport.store import Store
-from freight_flow.core.contracts import PRODUCTION_BATCH_STAGES, INFRA_RECOVERY_SECONDS
+from freight_flow.core.contracts import PRODUCTION_BATCH_STAGES, INFRA_RECOVERY_SECONDS, RETRY_SECONDS
 
 
 class RecoveryTests(unittest.TestCase):
@@ -87,6 +87,20 @@ class RecoveryTests(unittest.TestCase):
         new = self.batch('new')
         self.assertNotEqual(old, new)
         self.assertEqual(self.store.claim('w')['run_id'], new)
+
+    def test_fanout_retry_does_not_block_next_pull(self):
+        old = self.batch('old')
+        self.store.finish(self.store.claim('w'), result={})
+        fanout = self.store.claim('w')
+        self.store.finish(fanout, error='图片真实所属消息元数据冲突', retryable=False,
+                          terminal_status='NEEDS_REVIEW')
+        new = self.batch('new')
+        claimed = self.store.claim('w', now=time.time() + RETRY_SECONDS + 1)
+        self.assertEqual((claimed['run_id'], claimed['stage']), (new, 'pull'))
+        with self.store.connect() as db:
+            row = db.execute("SELECT status,recoveries FROM tasks WHERE run_id=? AND stage='fanout'",
+                             (old,)).fetchone()
+        self.assertEqual((row['status'], row['recoveries']), ('QUEUED', 1))
 
     def test_old_infrastructure_recovery_cannot_overlap_a_newer_group_pull(self):
         old = self.batch('old')

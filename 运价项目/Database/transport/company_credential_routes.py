@@ -4,13 +4,16 @@ from core.company_credentials_contracts import (COMPANY_CREDENTIAL_ROUTE, COMPAN
     COMPANY_TOKEN_REFRESH_NOW_ROUTE, COMPANY_TOKEN_REFRESH_ENABLE_ROUTE, COMPANY_TOKEN_REFRESH_DISABLE_ROUTE,
     COMPANY_TOKEN_REFRESH_CONNECT_ROUTE)
 from core.contracts import ok
-from services.company_credentials import require_local_admin, validate_credential_update
+from services.company_credentials import is_local_admin, require_admin, require_local_admin, validate_credential_update
 
 
 def build_company_credential_routes(store, refresher=None):
     def status(query):
-        require_local_admin(query.get("_role"), query.get("_client_ip"))
-        return ok(store.status(query.get("_actor_id")))
+        role, client_ip = query.get("_role"), query.get("_client_ip")
+        require_admin(role)
+        data = store.status(query.get("_actor_id"))
+        data['local_manage'] = is_local_admin(role, client_ip)
+        return ok(data)
 
     def save(body):
         require_local_admin(body.get("_role"), body.get("_client_ip"))
@@ -21,8 +24,12 @@ def build_company_credential_routes(store, refresher=None):
     post_routes = {COMPANY_CREDENTIAL_ROUTE: save}
     if refresher is not None:
         def refresh_status(query):
-            require_local_admin(query.get("_role"), query.get("_client_ip"))
-            return ok(refresher.poll_connection(query.get("_actor_id")))
+            role, client_ip = query.get("_role"), query.get("_client_ip")
+            require_admin(role)
+            operation = refresher.poll_connection if is_local_admin(role, client_ip) else refresher.status
+            data = operation(query.get("_actor_id"))
+            data['local_manage'] = is_local_admin(role, client_ip)
+            return ok(data)
 
         def configure(body):
             require_local_admin(body.get("_role"), body.get("_client_ip"))

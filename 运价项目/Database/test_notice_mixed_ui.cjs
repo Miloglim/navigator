@@ -92,14 +92,16 @@ async function fixtureServer() {
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.goto(fixture.url);
     await page.locator('#cat-tabs [data-tab="dyn"]').click();
-    await page.waitForFunction(()=>NOTICE_UI.total===30);
+    await page.waitForFunction(()=>typeof NOTICE_UI!=='undefined' && NOTICE_UI.total===30);
     assert.equal(await page.locator('.notice-post').count(),PAGE_SIZE);
+    assert.equal(await page.locator('.notice-excerpt').count(),0,'plain text notice body must not be duplicated by an excerpt');
     assert.equal(await page.locator('.notice-page').textContent().then(text=>text.includes('1 / 2')),true);
     const verifyMixed=async()=>{
       const post=page.locator('.notice-post').filter({hasText:'多群与多航线公告'}).first();
       if(!(await post.count())) return false;
-      assert.match(await post.locator('.notice-targets').textContent(),/航线 2 · 群聊 2/);
-      assert.match(await post.locator('.notice-targets').getAttribute('title'),/航线 .*群聊 /);
+      const groups=await post.locator('.notice-groups button').allTextContents();
+      assert.equal(groups.length,2);
+      assert.match(groups.join(' '),/Fixture group/);
       return true;
     };
     let mixedVerified=await verifyMixed();
@@ -114,21 +116,21 @@ async function fixtureServer() {
     await page.getByRole('button',{name:'上一页'}).click();
     await page.waitForFunction(()=>NOTICE_UI.page===1&&NOTICE_UI.rows.length===20);
 
-    const selectedGroups=[GROUPS[0],GROUPS[2]],selectedRoutes=[ROUTES[1]];
+    const selectedGroups=[GROUPS[0],GROUPS[2]],selectedRoutes=[];
     const expected=expectedFor(created,selectedGroups,selectedRoutes);
-    const params={limit:PAGE_SIZE,groups:JSON.stringify(selectedGroups),routes:JSON.stringify(selectedRoutes)};
+    const params={limit:PAGE_SIZE,groups:JSON.stringify(selectedGroups)};
     const filtered=await list(params);
     assert.equal(filtered.total,expected.length);
     assert.deepEqual(new Set(filtered.rows.map(row=>row.id)),new Set(expected.map(row=>row.id)));
     const selector=dimension=>page.locator(`[data-scope-context="filter"][data-scope-dimension="${dimension}"]`);
-    for(const [dimension,values] of [['groups',selectedGroups],['routes',selectedRoutes]]) {
+    for(const [dimension,values] of [['groups',selectedGroups]]) {
       const menu=selector(dimension);
       await menu.locator('summary').click();
       for(const value of values) await menu.getByLabel(value,{exact:true}).check();
       await menu.locator('summary').click();
     }
     await page.getByRole('button',{name:'应用筛选并搜索'}).click();
-    await page.waitForFunction(total=>NOTICE_UI.total===total,expected.length);
+    await page.waitForFunction(total=>typeof NOTICE_UI!=='undefined' && NOTICE_UI.total===total,expected.length);
     assert.equal(await page.locator('.notice-post').count(),expected.length);
     const visibleIds=await page.locator('.notice-post').evaluateAll(nodes=>nodes.map(node=>node.dataset.noticeId));
     assert.deepEqual(new Set(visibleIds),new Set(expected.map(row=>row.id)));
@@ -140,8 +142,8 @@ async function fixtureServer() {
     await page.setViewportSize({width:390,height:844});
     await page.screenshot({path:path.join(OUTPUT,'mobile-filtered.png')});
     assert.deepEqual(errors,[]);
-    console.log(`PASS: 30 mixed notices; 6 scope types, 5 groups, 4 routes, 20+10 pages, union filters and 4 viewports`);
-    console.log(`Filtered group x route view: ${expected.length} unique notices`);
+    console.log(`PASS: 30 mixed notices; 6 scope types, 5 groups, 20+10 pages, group filters and 4 viewports`);
+    console.log(`Filtered group view: ${expected.length} unique notices`);
   } finally {
     if(browser) await browser.close();
     child.kill();

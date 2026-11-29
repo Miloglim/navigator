@@ -1,22 +1,43 @@
 /* Browser-native editor; server sanitizes every published HTML payload. */
-const NOTICE_UI = {rows:[], reviewRows:[], groups:[], routes:[], tags:[], page:1, total:0, sequence:0, editing:null,
-  composeScope:{groups:[],routes:[]}, savedRange:null, busy:false, imageBusy:0, user:null, accountRevision:0, expirySupported:false, searchActive:false, filters:{groups:[],routes:[],tag:'',q:'',pending:false}};
+const NOTICE_UI = {rows:[], reviewRows:[], groups:[], groupRegions:{}, routes:[], tags:[], page:1, total:0, sequence:0, editing:null,
+  selectedId:'', composeScope:{groups:[],routes:[]}, savedRange:null, busy:false, imageBusy:0, user:null, accountRevision:0, expirySupported:false, searchActive:false, filters:{groups:[],routes:[],tag:'',q:'',pending:false}};
 const NOTICE_UI_PAGE_SIZE = 20;
 const NOTICE_UI_IMAGE_MAX = 2 * 1024 * 1024;
 const NOTICE_UI_IMAGE_COUNT = 8;
 const NOTICE_EXPIRY_DAYS = [1,3,5,7];
 const NOTICE_DAY_MS = 86_400_000;
 const NOTICE_REVIEW_LIMIT = 50;
-const NOTICE_DEMO_COUNT = Math.max(0, Math.min(50, Number(new URLSearchParams(location.search).get('notice_demo')) || 0));
-const NOTICE_DEMO_MODE = NOTICE_DEMO_COUNT > 0;
+const NOTICE_GROUP_FILTER_STORAGE_PREFIX = 'freightboard.noticeGroups.';
 const ne = id => document.getElementById(id);
 const nh = value => String(value ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const noticeAsset = path => (globalThis.NOTICE_ASSET_BASE||'/assets/')+path;
 const noticeIcon = name => '<svg class="notice-icon" aria-hidden="true"><use href="'+noticeAsset('notice-icons.svg')+'#'+name+'"></use></svg>';
 
+function noticeGroupFilterStorageKey() {
+  return NOTICE_GROUP_FILTER_STORAGE_PREFIX + String(S.auth?.user_id || S.auth?.name || 'anonymous');
+}
+
+function noticeRememberedGroups() {
+  try {
+    const saved=JSON.parse(localStorage.getItem(noticeGroupFilterStorageKey()) || '[]');
+    return Array.isArray(saved) ? [...new Set(saved.filter(value=>typeof value==='string' && value.trim()))] : [];
+  } catch(error) {
+    console.warn('[notice] group filter memory ignored', error);
+    return [];
+  }
+}
+
+function noticeSaveGroupFilters(groups) {
+  try { localStorage.setItem(noticeGroupFilterStorageKey(), JSON.stringify([...new Set(groups)])); }
+  catch(error) { console.warn('[notice] group filter memory unavailable', error); }
+}
+
+function noticeIsAdmin() {
+  return S.auth?.role === 'admin' || S.auth?.role === 'superadmin';
+}
+
 function noticeSetMode(enabled) {
   document.body.classList.toggle('notice-mode', enabled);
-  document.body.classList.toggle('notice-demo', enabled && NOTICE_DEMO_MODE && S.auth?.role === 'admin');
   if (!enabled) return;
   noticeEnsureComposer();
   if (NOTICE_UI.user !== S.auth?.user_id) {
@@ -25,7 +46,9 @@ function noticeSetMode(enabled) {
     noticeReset();
     NOTICE_UI.expirySupported=false;
     ne('notice-expiry').hidden=true;
-    NOTICE_UI.filters = {groups:[],routes:[],tag:'',q:'',pending:false}; NOTICE_UI.searchActive=false; NOTICE_UI.page=1;
+    const remembered=noticeRememberedGroups();
+    NOTICE_UI.filters = {groups:remembered,routes:[],tag:'',q:'',pending:false};
+    NOTICE_UI.searchActive=remembered.length>0; NOTICE_UI.page=1; NOTICE_UI.selectedId='';
   }
 }
 
@@ -40,6 +63,20 @@ function noticeOptions(values, selected, label) {
   return '<option value="">'+nh(label)+'</option>'+values.map(v=>'<option value="'+nh(v)+'"'+(v===selected?' selected':'')+'>'+nh(v)+'</option>').join('');
 }
 
+function noticeScopeOptionsHtml(dimension, options, selected) {
+  const itemHtml=value=>'<label><input type="checkbox" value="'+nh(value)+'" onchange="noticeScopeChange(this)"'+(selected.includes(value)?' checked':'')+'><span>'+nh(value)+'</span></label>';
+  if(dimension!=='groups') return options.map(itemHtml).join('');
+  const grouped=new Map();
+  options.forEach(value=>{
+    const region=NOTICE_UI.groupRegions[value] || '未归属';
+    if(!grouped.has(region)) grouped.set(region,[]);
+    grouped.get(region).push(value);
+  });
+  return [...grouped.entries()].sort((a,b)=>a[0].localeCompare(b[0],'zh-Hans-CN')).map(([region,values])=>
+    '<section class="notice-scope-region"><div class="notice-scope-region-title">'+nh(region)+'<small>'+values.length+' 个群</small></div>'
+      +values.map(itemHtml).join('')+'</section>').join('');
+}
+
 function noticeScopeHtml(context, dimension, values, selected) {
   const label=dimension==='groups'?'群聊':'航线';
   const empty=context==='compose'?'未选':'全部';
@@ -47,7 +84,8 @@ function noticeScopeHtml(context, dimension, values, selected) {
   return '<details class="notice-scope" data-scope-context="'+context+'" data-scope-dimension="'+dimension+'"><summary title="'+nh(selected.join(' · '))+'">'
     +label+'<span class="notice-scope-summary">'+(selected.length?'已选 '+selected.length:empty)+'</span><span aria-hidden="true">▾</span></summary>'
     +'<div class="notice-scope-menu"><input type="search" aria-label="搜索'+label+'" placeholder="搜索'+label+'" oninput="noticeScopeSearch(this)">'
-    +'<div class="notice-scope-options">'+options.map(value=>'<label><input type="checkbox" value="'+nh(value)+'" onchange="noticeScopeChange(this)"'+(selected.includes(value)?' checked':'')+'><span>'+nh(value)+'</span></label>').join('')
+    +(context==='filter'&&dimension==='groups'?'<div class="notice-scope-memory-hint">可多选，本账号会自动记住上次选择</div>':'')
+    +'<div class="notice-scope-options">'+noticeScopeOptionsHtml(dimension,options,selected)
     +(!options.length?'<span class="notice-scope-empty">暂无可选'+label+'</span>':'')+'</div>'
     +'<button type="button" onclick="noticeScopeClear(this)">清空选择</button></div></details>';
 }
@@ -55,6 +93,9 @@ function noticeScopeHtml(context, dimension, values, selected) {
 function noticeScopeSearch(input) {
   const query=input.value.trim().toLocaleLowerCase();
   input.parentElement.querySelectorAll('.notice-scope-options label').forEach(label=>label.hidden=!label.textContent.toLocaleLowerCase().includes(query));
+  input.parentElement.querySelectorAll('.notice-scope-region').forEach(section=>{
+    section.hidden=!Array.from(section.querySelectorAll('label')).some(label=>!label.hidden);
+  });
 }
 
 function noticeScopeChange(input) {
@@ -65,6 +106,7 @@ function noticeScopeChange(input) {
   host.querySelector('.notice-scope-summary').textContent=selected.length?'已选 '+selected.length:(host.dataset.scopeContext==='compose'?'未选':'全部');
   host.querySelector('summary').title=selected.join(' · ');
   if(host.dataset.scopeContext==='compose') noticeComposeScopeCaption();
+  else if(host.dataset.scopeDimension==='groups') noticeSaveGroupFilters(selected);
 }
 
 function noticeScopeClear(button) {
@@ -99,58 +141,6 @@ function noticeScopeSummary(row) {
   return noticeScopeLabel(row);
 }
 
-function noticeDemoImage(kind, index) {
-  const sizes = {
-    landscape: [960, 300],
-    portrait: [420, 620],
-    tall: [520, 820]
-  }[kind];
-  if (!sizes) return '';
-  const [width, height] = sizes;
-  const accent = ['#1b5d89', '#a36b18', '#a6423c'][index % 3];
-  const title = kind === 'landscape' ? '横向公告图' : kind === 'portrait' ? '竖向公告图' : '长图公告';
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'">'
-    +'<rect width="100%" height="100%" fill="#e8eef2"/><rect x="28" y="28" width="'+(width-56)+'" height="'+(height-56)+'" fill="#f8fafb" stroke="#9eb3c1"/>'
-    +'<rect x="60" y="62" width="'+Math.max(120,width-120)+'" height="18" fill="'+accent+'"/><rect x="60" y="102" width="'+Math.max(90,width-210)+'" height="10" fill="#718094"/>'
-    +'<rect x="60" y="'+Math.round(height*.44)+'" width="'+Math.max(100,width-120)+'" height="8" fill="#9eb3c1"/><rect x="60" y="'+Math.round(height*.57)+'" width="'+Math.max(80,width-190)+'" height="8" fill="#c1cdd5"/>'
-    +'<rect x="60" y="'+Math.round(height*.70)+'" width="'+Math.max(70,width-260)+'" height="8" fill="#c1cdd5"/><text x="60" y="'+Math.round(height*.88)+'" font-family="Arial,sans-serif" font-size="22" fill="#17324e">'+title+' · '+String(index+1).padStart(2,'0')+'</text></svg>';
-  return '<img src="data:image/svg+xml;charset=UTF-8,'+encodeURIComponent(svg)+'" alt="'+title+'">';
-}
-
-function noticeDemoResult(filters,page) {
-  const groups=['演示·欧洲价格群','演示·拉美价格群','演示·非洲价格群','演示·东南亚价格群','演示·综合运价群'];
-  const routes=['欧洲线','南美东','西非线','东南亚线'];
-  const tags=['全体','单群','多群','单航线','群聊与航线','多群与多航线'];
-  const countPerType=Math.ceil(NOTICE_DEMO_COUNT/tags.length);
-  const rows=Array.from({length:tags.length*countPerType},(_,index)=>{
-    const type=Math.floor(index/countPerType),slot=index%countPerType;
-    const scopes=[
-      {groups:[],routes:[]},
-      {groups:[groups[slot]],routes:[]},
-      {groups:[groups[slot],groups[(slot+1)%groups.length]],routes:[]},
-      {groups:[],routes:[routes[slot%routes.length]]},
-      {groups:[groups[slot]],routes:[routes[slot%routes.length]]},
-      {groups:[groups[slot],groups[(slot+2)%groups.length]],routes:[routes[slot%routes.length],routes[(slot+1)%routes.length]]}
-    ][type];
-    return {id:'demo-'+String(index+1).padStart(2,'0'),title:tags[type]+'公告 '+String(index+1).padStart(2,'0')+' · 运价与船期更新',
-      author_id:'demo-author',author_name:['航线管理','销售支持','运营中心'][index%3],
-      created_at:new Date(Date.now()-index*3_600_000).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'}),
-      updated_at:'',revision:1,pin_state:index===0?'approved':'none',expires_on:null,
-      target_groups:scopes.groups,target_routes:scopes.routes,tags:[tags[type]],
-      body_html:'<p>这是一条用于公告交叉测试的模拟消息（第 '+(index+1)+' 条），不代表真实运价。</p><p>可以测试发布范围、群聊与航线筛选、翻页和展开正文。</p>'
-        + (index%4===0 ? noticeDemoImage('landscape',index) : index%4===1 ? noticeDemoImage('portrait',index) : index%4===2 ? noticeDemoImage('tall',index) : '')};
-  }).slice(0,NOTICE_DEMO_COUNT);
-  const selected=rows.filter(row=>{
-    const scopeMatch=(!row.target_groups.length&&!row.target_routes.length)
-      ||(!filters.groups.length&&!filters.routes.length)
-      ||row.target_groups.some(value=>filters.groups.includes(value))
-      ||row.target_routes.some(value=>filters.routes.includes(value));
-    const text=(row.title+' '+row.author_name+' '+noticeExcerpt(row.body_html)).toLocaleLowerCase();
-    return scopeMatch&&(!filters.tag||row.tags.includes(filters.tag))&&(!filters.q||text.includes(filters.q.toLocaleLowerCase()));
-  });
-  return {rows:selected.slice((page-1)*NOTICE_UI_PAGE_SIZE,page*NOTICE_UI_PAGE_SIZE),total:selected.length,groups,routes,tags,expiry_supported:false};
-}
-
 async function noticeLoad() {
   if (!S.auth || S.role !== 'sales' || currentCatTab() !== 'dyn') return;
   noticeSetMode(true);
@@ -165,42 +155,54 @@ async function noticeLoad() {
     for (const key of ['groups','routes']) if(filters[key].length) params.set(key,JSON.stringify(filters[key]));
     if(filters.pending) params.set('pending','1');
   }
-  const admin=S.auth.role==='admin';
-  const demo=NOTICE_DEMO_MODE && admin;
-  const [result,reviewResult]=demo
-    ? [noticeDemoResult(filters,NOTICE_UI.page),{rows:[]}]
-    : await Promise.all([
-      noticeApi('/api/notices?'+params),
-      admin?noticeApi('/api/notices?pending=1&limit='+NOTICE_REVIEW_LIMIT):Promise.resolve({rows:[]})
-    ]);
+  const admin=noticeIsAdmin();
+  const [result,reviewResult]=await Promise.all([
+    noticeApi('/api/notices?'+params),
+    admin?noticeApi('/api/notices?pending=1&limit='+NOTICE_REVIEW_LIMIT):Promise.resolve({rows:[]})
+  ]);
   if(sequence!==NOTICE_UI.sequence || user!==S.auth?.user_id || S.role!=='sales' || currentCatTab()!=='dyn') return;
-  Object.assign(NOTICE_UI,{rows:result.rows,reviewRows:reviewResult.rows||[],groups:result.groups,routes:result.routes||[],tags:result.tags,total:result.total});
+  const availableGroups=new Set(result.groups||[]);
+  const remembered=filters.groups.filter(group=>availableGroups.has(group));
+  if(remembered.length!==filters.groups.length) {
+    filters.groups=remembered;
+    noticeSaveGroupFilters(remembered);
+    NOTICE_UI.searchActive=!!(remembered.length||filters.tag||filters.q||filters.pending);
+    return noticeLoad();
+  }
+  Object.assign(NOTICE_UI,{rows:result.rows,reviewRows:reviewResult.rows||[],groups:result.groups||[],
+    groupRegions:result.group_regions||{},routes:result.routes||[],tags:result.tags,total:result.total});
+  if(!result.rows.some(row=>row.id===NOTICE_UI.selectedId)) NOTICE_UI.selectedId=result.rows[0]?.id||'';
   NOTICE_UI.expirySupported=result.expiry_supported===true;
   ne('notice-expiry').hidden=!NOTICE_UI.expirySupported;
   const filterHtml='<form class="notice-filters" onsubmit="noticeFilter(event)">'
-    +noticeScopeHtml('filter','routes',NOTICE_UI.routes,filters.routes)
-    +noticeScopeHtml('filter','groups',NOTICE_UI.groups,filters.groups)
+    +'<div class="notice-filter-group">'+noticeScopeHtml('filter','groups',NOTICE_UI.groups,filters.groups)+'</div>'
     +'<label>标签<select id="notice-tag-filter" onchange="noticeFilter(event)">'+noticeOptions(result.tags,filters.tag,'全部标签')+'</select></label>'
     +'<label class="notice-search">搜索<input type="search" id="notice-search" value="'+nh(filters.q)+'" placeholder="搜索公告中的任意内容"></label>'
     +(admin?'<label class="notice-check"><input id="notice-pending-filter" type="checkbox" onchange="noticeFilter(event)"'+(filters.pending?' checked':'')+'>置顶待审核</label>':'')
-    +'<button class="notice-tool" type="submit" title="应用筛选并搜索" aria-label="应用筛选并搜索">'+noticeIcon('Search')+'</button>'
+    +'<div class="notice-filter-actions"><button class="notice-tool" type="submit" title="应用筛选并搜索" aria-label="应用筛选并搜索">'+noticeIcon('Search')+'</button>'
     +'<button class="notice-tool" type="button" onclick="noticeLoad().catch(noticeError)" title="刷新公告" aria-label="刷新公告">'+noticeIcon('RefreshCw')+'</button>'
-    +'<span class="notice-filter-count">'+result.total+' 条消息</span></form>';
-  const displayBar=demo
-    ? '<div class="notice-display-state notice-demo-state">演示模式：'+NOTICE_DEMO_COUNT+' 条模拟公告 · 不写入正式库 <a href="/">退出演示</a></div>'
-    : NOTICE_UI.searchActive
-    ? '<div class="notice-display-state">本次筛选及全体公告 <button type="button" onclick="noticeClearSearch()">清除查询</button></div>'
-    : preferredGroups.length ? '<div class="notice-display-state">'+(preferred?'默认展示：'+nh(preferredGroups.join(' · '))+'及全体公告':'显示全部公告')
-      +' <button type="button" onclick="noticeToggleDefault()">'+(preferred?'查看全部':'恢复默认展示')+'</button></div>' : '';
+    +'<span class="notice-filter-count">'+result.total+' 条消息</span></div></form>';
+  const groupState=filters.groups.length
+    ? '<div class="notice-group-filter-state"><span>群聊筛选中</span><div class="notice-group-filter-chips">'
+      +filters.groups.map(group=>'<button type="button" onclick="noticeRemoveGroup(this.dataset.group)" data-group="'+nh(group)+'">'+nh(group)+'<b aria-hidden="true">×</b></button>').join('')
+      +'</div><button type="button" class="notice-group-filter-clear" onclick="noticeClearGroups()">清除</button></div>'
+    : '';
+  const otherSearch=NOTICE_UI.searchActive&&(filters.tag||filters.q||filters.pending);
+  let displayBar=groupState;
+  if(otherSearch) displayBar+='<div class="notice-display-state">已叠加文字或标签筛选 <button type="button" onclick="noticeClearSearch()">清除全部筛选</button></div>';
+  else if(!groupState&&preferredGroups.length) displayBar+='<div class="notice-display-state">'+(preferred?'默认展示：'+nh(preferredGroups.join(' · '))+'及全体公告':'显示全部公告')
+    +' <button type="button" onclick="noticeToggleDefault()">'+(preferred?'查看全部':'恢复默认展示')+'</button></div>';
   ne('table-container').innerHTML=noticeBoardHtml(result.rows,result.total,filterHtml,displayBar);
   const pages=Math.max(1,Math.ceil(result.total/NOTICE_UI_PAGE_SIZE));
   if (NOTICE_UI.page > pages) { NOTICE_UI.page=pages; return noticeLoad(); }
   ne('pager').innerHTML='<div class="notice-page"><button class="notice-tool" onclick="noticePage(-1)" title="上一页"'+(NOTICE_UI.page<=1?' disabled':'')+'>'+noticeIcon('ArrowLeft')+'</button><span>'+NOTICE_UI.page+' / '+pages+'</span><button class="notice-tool" onclick="noticePage(1)" title="下一页"'+(NOTICE_UI.page>=pages?' disabled':'')+'>'+noticeIcon('ArrowRight')+'</button></div>';
   noticeRenderComposeScope();
   noticeBindImages(ne('table-container'));
+  noticeBindNewspaper(ne('table-container'));
   noticeHighlightMatches(ne('table-container').querySelector('.notice-list'),filters.q);
   noticeRenderReviewQueue(NOTICE_UI.reviewRows);
   noticeScheduleAlignment();
+  noticeMarkSelectedRead(NOTICE_UI.selectedId);
 }
 
 function noticeHighlightMatches(root,query) {
@@ -249,31 +251,104 @@ function noticeScheduleAlignment() {
   }
 }
 
+function noticeBoardCategory(row) {
+  const tags=row.tags||[];
+  if(row.pin_state==='approved') return {id:'pin',label:'置顶与必读'};
+  if(tags.includes('航线周报')) return {id:'weekly',label:'航线周报'};
+  if(tags.some(tag=>['操作组','客服组','分工表','联系方式','航管分工','危险品','上海订舱','THC','操作费'].includes(tag))) return {id:'ops',label:'运营与规范'};
+  return {id:'business',label:'业务动态'};
+}
+function noticeBoardActions(row) {
+  const mine=row.author_id===S.auth.user_id, admin=noticeIsAdmin();
+  const icons={edit:'Pencil',delete:'Trash2',request:'Pin',unpin:'PinOff',approve:'Check',reject:'X'};
+  const action=(kind,label)=>'<button type="button" data-action="'+kind+'" onclick="noticeAction(\''+row.id+'\',\''+kind+'\')" title="'+nh(label)+'" aria-label="'+nh(label)+'">'+noticeIcon(icons[kind]||'Ellipsis')+'</button>';
+  let html='';
+  if(mine||admin){html+=action('edit','编辑')+action('delete','删除');html+=row.pin_state==='approved'||row.pin_state==='pending'?action('unpin',row.pin_state==='pending'?'撤回申请':'取消置顶'):action('request',admin?'置顶':'申请置顶');}
+  if(admin&&row.pin_state==='pending') html+=action('approve','批准置顶')+action('reject','驳回');
+  return html?'<div class="notice-post-actions nr-actions">'+html+'</div>':'';
+}
+function noticeBoardDirectory(rows) {
+  const order=['置顶与必读','运营与规范','业务动态','航线周报'];
+  const groups=order.map(label=>({label,rows:rows.filter(row=>noticeBoardCategory(row).label===label)})).filter(group=>group.rows.length);
+  return groups.map(group=>'<section class="nr-directory-group"><span class="nr-directory-label">'+nh(group.label)+'</span>'
+    +group.rows.map(row=>{
+      const dot=row.unread?'<i class="nr-unread-dot" aria-label="未读" title="未读"></i>':'';
+      return '<button type="button" class="nr-directory-item'+(row.id===NOTICE_UI.selectedId?' active':'')+'" data-notice-select="'+nh(row.id)+'"><b>'+dot+nh(row.title)+'</b><span>'+nh(String(row.updated_at||row.created_at||'').slice(0,10))+'</span></button>';
+    }).join('')
+    +'</section>').join('');
+}
+function noticeTableScrollHtml(html) {
+  const root=document.createElement('div'); root.innerHTML=html||'';
+  root.querySelectorAll('table').forEach(table=>{
+    const columns=table.querySelectorAll('thead th').length;
+    if(columns<5) return;
+    const wrap=document.createElement('div');
+    wrap.className='nr-table-scroll '+(columns>=8?'nr-cols-wide':'nr-cols-5');
+    table.parentNode.insertBefore(wrap,table); wrap.appendChild(table);
+  });
+  return root.innerHTML;
+}
+function noticePaperHtml(selected) {
+  const category=selected?noticeBoardCategory(selected):{id:'empty',label:'公告'};
+  const date=selected?String(selected.updated_at||selected.created_at||'').slice(0,10):'';
+  return selected?'<article class="nr-paper nr-cat-'+category.id+'"><div class="nr-mast"><div><div class="nr-kicker">NAVIGATOR · '+nh(category.label)+'</div><h1>'+nh(selected.title)+'</h1></div><span>'+nh(date)+'</span></div><div class="nr-byline"><span>'+nh(selected.author_name||'')+'</span><span>'+nh(noticeScopeSummary(selected))+'</span>'+(selected.pin_state==='approved'?'<b>置顶</b>':'')+(selected.revision>1?'<b class="updated">已更新</b>':'')+noticeBoardActions(selected)+'</div><div class="notice-content nr-body">'+noticeTableScrollHtml(selected.body_html)+'</div><div class="notice-tags nr-tags">'+(selected.tags||[]).map(tag=>'<button onclick="noticeChooseTag(this.dataset.tag)" data-tag="'+nh(tag)+'">#'+nh(tag)+'</button>').join('')+'</div></article>':'<div class="nr-paper empty-state"><p>暂无公告</p></div>';
+}
 function noticeBoardHtml(rows,total,filters,displayBar='') {
-  const parts=Object.fromEntries(new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',weekday:'long'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
-  const date=parts.year+'.'+parts.month+'.'+parts.day+' · '+parts.weekday;
-  const lead=rows[0], briefs=rows.slice(1,4), secondary=rows.slice(4,6), remaining=rows.slice(6);
-  const stories=lead?'<div class="notice-list"><section class="notice-feature-row'+(briefs.length?'':' notice-feature-solo')+'" aria-label="公告列表">'
-    +noticePostHtml(lead,'lead')
-    +(briefs.length?'<aside class="notice-rail"><div class="notice-rail-heading">公告速览</div>'+briefs.map(row=>noticePostHtml(row,'brief')).join('')+'</aside>':'')
-    +(secondary.length?'<div class="notice-feature-secondary">'+secondary.map(row=>noticePostHtml(row,'standard')).join('')+'</div>':'')
-    +'</section>'
-    +(remaining.length?'<section class="notice-more"><div class="notice-section-heading">更多公告 <span>'+remaining.length+' 条</span></div><div class="notice-below">'
-      +remaining.map(row=>noticePostHtml(row,'standard')).join('')+'</div></section>':'')+'</div>'
-    :'<div class="empty-state"><p>暂无公告</p></div>';
-  const paper='<div class="notice-paper"><div class="notice-mast"><h1>团队公告</h1><span>'+total+' 条消息 · '+nh(date)+'</span></div>'+displayBar+filters+stories+'</div>';
-  return '<div class="notice-board-frame">'+paper+'</div>';
+  const selected=rows.find(row=>row.id===NOTICE_UI.selectedId)||rows[0];
+  return '<div class="notice-board-frame nr-frame"><details class="nr-tools"><summary>筛选与搜索</summary>'+displayBar+filters+'</details><div class="nr-reader notice-list"><div class="nr-paper-host">'+noticePaperHtml(selected)+'</div><aside class="nr-directory"><div class="nr-directory-kicker">ALL NOTICES</div><h2>全部公告</h2><div>'+noticeBoardDirectory(rows)+'</div></aside></div></div>';
+}
+function noticeRenderPaper() {
+  const host=document.querySelector('.nr-paper-host');
+  if(!host) return;
+  const selected=NOTICE_UI.rows.find(row=>row.id===NOTICE_UI.selectedId)||NOTICE_UI.rows[0];
+  host.innerHTML=noticePaperHtml(selected);
+  noticeBindImages(host);
+  const query=(NOTICE_UI.filters&&NOTICE_UI.filters.q)||'';
+  if(query) noticeHighlightMatches(host,query);
+}
+function noticeSelectNotice(id){
+  if(!id||id===NOTICE_UI.selectedId){ noticeMarkSelectedRead(id); return; }
+  NOTICE_UI.selectedId=id;
+  noticeRenderPaper();
+  document.querySelectorAll('.nr-directory-item').forEach(item=>item.classList.toggle('active',item.dataset.noticeSelect===id));
+  if(window.innerWidth<=900) document.querySelector('.nr-paper-host')?.scrollIntoView({block:'start',behavior:'smooth'});
+  noticeMarkSelectedRead(id);
+}
+let NOTICE_READ_INFLIGHT='';
+function noticeMarkSelectedRead(id){
+  if(!id||NOTICE_READ_INFLIGHT===id) return;
+  if(typeof S==='undefined'||!S.auth) return;
+  const row=NOTICE_UI.rows.find(item=>item.id===id);
+  if(row&&row.unread===false) return;
+  NOTICE_READ_INFLIGHT=id;
+  fetch('/api/notices/read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({notice_id:id})})
+    .then(response=>response.json())
+    .then(result=>{
+      if(!result||!result.ok) return;
+      if(row) row.unread=false;
+      const item=document.querySelector('.nr-directory-item[data-notice-select="'+id+'"]');
+      item?.querySelector('.nr-unread-dot')?.remove();
+      if(typeof refreshNoticeUnreadDot==='function') refreshNoticeUnreadDot();
+    })
+    .catch(error=>console.warn('[notice] read state update failed',error))
+    .finally(()=>{ if(NOTICE_READ_INFLIGHT===id) NOTICE_READ_INFLIGHT=''; });
+}
+function noticeBindNewspaper(root){
+  if(!root) return;
+  root.querySelectorAll('[data-notice-select]').forEach(button=>button.addEventListener('click',()=>noticeSelectNotice(button.dataset.noticeSelect)));
 }
 
 function noticePostHtml(row,placement='standard') {
-  const mine=row.author_id===S.auth.user_id && !NOTICE_DEMO_MODE, admin=S.auth.role==='admin' && !NOTICE_DEMO_MODE;
+  const mine=row.author_id===S.auth.user_id, admin=noticeIsAdmin();
   const createdAt=String(row.created_at||'').replace(/:\d{2}$/,'');
+  const groups=row.target_groups||(row.group_name?[row.group_name]:[]);
+  const imageCount=(String(row.body_html||'').match(/<img\b/gi)||[]).length;
   const actionIcons={edit:'Pencil',delete:'Trash2',request:'Pin',unpin:'PinOff',approve:'Check',reject:'X'};
   const action=(kind,label)=>'<button type="button" data-action="'+kind+'" onclick="noticeAction(\''+row.id+'\',\''+kind+'\')" title="'+nh(label)+'" aria-label="'+nh(label)+'">'+noticeIcon(actionIcons[kind]||'Ellipsis')+'</button>';
   let actions='';
   if(mine||admin) {
     actions+=action('edit','编辑')+action('delete','删除');
-    actions+=row.pin_state==='approved'||row.pin_state==='pending' ? action('unpin',row.pin_state==='pending'?'撤回申请':'取消置顶') : action('request',S.auth.role==='sales'?'申请置顶':'置顶');
+    actions+=row.pin_state==='approved'||row.pin_state==='pending' ? action('unpin',row.pin_state==='pending'?'撤回申请':'取消置顶') : action('request',admin?'置顶':'申请置顶');
   }
   if(admin&&row.pin_state==='pending') actions+=action('approve','批准置顶')+action('reject','驳回');
   const state=row.pin_state==='approved'?'<span class="notice-label pin">置顶</span>':row.pin_state==='pending'?'<span class="notice-label pending">置顶待审核</span>':row.pin_state==='rejected'&&(mine||admin)?'<span class="notice-label">置顶未通过</span>':'';
@@ -281,14 +356,26 @@ function noticePostHtml(row,placement='standard') {
   const avatar=/^av-(0[1-9]|[12]\d|30)$/.test(row.avatar_id||'')
     ? '<span class="notice-avatar"><img src="'+noticeAsset('avatars/'+row.avatar_id+'.png')+'" alt="" loading="lazy"></span>'
     : '<span class="notice-avatar notice-avatar-fallback">'+nh(Array.from(row.author_name)[0]||'人')+'</span>';
+  const primaryGroups=groups.slice(0,3);
+  const extraGroups=groups.length-primaryGroups.length;
+  const groupStrip=groups.length?'<div class="notice-groups"><span>适用群聊</span>'
+    +primaryGroups.map(group=>'<button type="button" data-group="'+nh(group)+'" onclick="noticeChooseGroup(this.dataset.group)" title="筛选：'+nh(group)+'">'+nh(group)+'</button>').join('')
+    +(extraGroups?'<span class="notice-group-more" title="'+nh(groups.join(' · '))+'">+'+extraGroups+'</span>':'')+'</div>':'';
+  const hasSummary=noticeHasSummary(row.body_html);
+  const detailHtml=noticeDetailHtml(row.body_html);
+  const sectionCount=(detailHtml.match(/<h2\b/gi)||[]).length-(detailHtml.match(/<h2>\s*总结\s*<\/h2>/gi)||[]).length;
+  const detailMeta=imageCount ? imageCount+' 页原图' : sectionCount+' 个口岸';
+  const content=imageCount||hasSummary
+    ? '<details class="notice-weekly-details"><summary><span>展开完整详情</span><small>'+detailMeta+'</small></summary><div class="notice-content">'+detailHtml+'</div></details>'
+    : '<div class="notice-content">'+row.body_html+'</div>';
+  const summary=hasSummary?noticeSummaryHtml(row.body_html):'';
   return '<article class="notice-post notice-post-'+placement+'" data-notice-id="'+row.id+'">'+marker+'<header><div class="notice-author-row">'+avatar
-    +'<div class="notice-byline"><span class="notice-author-main"><b>'+nh(row.author_name)+'</b><time>'+nh(createdAt)+'</time></span>'
-    +(row.revision>1?'<span title="'+nh(row.updated_at)+'">已更新</span>':'')+state
-    +'<span class="notice-label notice-targets" title="'+nh(noticeScopeLabel(row))+'">'+nh(noticeScopeSummary(row))+'</span>'
-    +(row.expires_on?'<span class="notice-label expiry">有效至 '+nh(row.expires_on)+'</span>':'')
+    +'<div class="notice-byline"><span class="notice-author-main"><b>'+nh(row.author_name)+'</b></span>'
+    +'<span class="notice-meta-row"><time>'+nh(createdAt)+'</time>'+state
+    +(row.expires_on?'<span class="notice-label expiry">有效至 '+nh(row.expires_on)+'</span>':'')+'</span>'
     +'</div>'+(actions?'<div class="notice-post-actions">'+actions+'</div>':'')+'</div></header>'
-    +'<div class="notice-story"><h2>'+nh(row.title)+'</h2></div>'
-    +'<div class="notice-content">'+row.body_html+'</div>'
+    +'<div class="notice-story"><h2>'+nh(row.title)+'</h2></div>'+groupStrip
+    +summary+content
     +'<div class="notice-tags">'+row.tags.map(t=>'<button onclick="noticeChooseTag(this.dataset.tag)" data-tag="'+nh(t)+'">#'+nh(t)+'</button>').join('')+'</div></article>';
 }
 
@@ -299,20 +386,67 @@ function noticeFirstImage(html) {
 
 function noticeExcerpt(html) {
   const root=document.createElement('div');root.innerHTML=html;
-  root.querySelectorAll('img').forEach(image=>image.remove());
+  root.querySelectorAll('img,h2,h3').forEach(node=>node.remove());
   root.querySelectorAll('p,div,li,br').forEach(block=>block.after(document.createTextNode(' ')));
   return root.textContent.replace(/\s+/g,' ').trim();
+}
+
+function noticeSummaryHtml(html) {
+  const root=document.createElement('div');root.innerHTML=html;
+  const list=root.querySelector('ul,ol');
+  const items=list ? Array.from(list.querySelectorAll(':scope > li')).map(item=>item.textContent.replace(/\s+/g,' ').trim()).filter(Boolean) : [];
+  if(!items.length) return '<p class="notice-excerpt">'+nh(noticeExcerpt(html))+'</p>';
+  const label=root.querySelector('p strong')?.textContent.trim() || '本周速览';
+  const copy=items.map(item=>item.replace(/[。；;]\s*$/,'')).join('；')+'。';
+  return '<div class="notice-summary-copy"><p><strong>'+nh(label)+'</strong><span>'+nh(copy)+'</span></p></div>';
+}
+
+function noticeHasSummary(html) {
+  const root=document.createElement('div');root.innerHTML=html;
+  const label=root.querySelector('p strong')?.textContent.trim();
+  const list=root.querySelector('p strong')?.closest('p')?.nextElementSibling;
+  return label==='本周速览' && !!list?.matches('ul,ol');
+}
+
+function noticeDetailHtml(html) {
+  const root=document.createElement('div');root.innerHTML=html;
+  const strong=root.querySelector('p strong');
+  const paragraph=strong?.closest('p');
+  const list=paragraph?.nextElementSibling;
+  if(strong?.textContent.trim()==='本周速览'&&list?.matches('ul,ol')) {paragraph.remove();list.remove();}
+  return root.innerHTML;
 }
 
 function noticeError(error) { toast(error.message || String(error),'error'); }
 function noticeFilter(event) {
   event?.preventDefault();
   Object.assign(NOTICE_UI.filters,{tag:ne('notice-tag-filter').value,q:ne('notice-search').value.trim(),pending:!!ne('notice-pending-filter')?.checked});
-  NOTICE_UI.searchActive=true; NOTICE_UI.page=1; noticeLoad().catch(noticeError);
+  NOTICE_UI.searchActive=!!(NOTICE_UI.filters.groups.length||NOTICE_UI.filters.tag||NOTICE_UI.filters.q||NOTICE_UI.filters.pending);
+  NOTICE_UI.page=1; noticeLoad().catch(noticeError);
 }
-function noticeChooseGroup(group) { NOTICE_UI.filters.groups=[group];NOTICE_UI.filters.routes=[];NOTICE_UI.searchActive=true;NOTICE_UI.page=1;noticeLoad().catch(noticeError); }
+function noticeChooseGroup(group) {
+  const selected=new Set(NOTICE_UI.filters.groups);
+  selected.has(group)?selected.delete(group):selected.add(group);
+  NOTICE_UI.filters.groups=[...selected];
+  NOTICE_UI.filters.routes=[];
+  noticeSaveGroupFilters(NOTICE_UI.filters.groups);
+  NOTICE_UI.searchActive=!!(NOTICE_UI.filters.groups.length||NOTICE_UI.filters.tag||NOTICE_UI.filters.q||NOTICE_UI.filters.pending);
+  NOTICE_UI.page=1;noticeLoad().catch(noticeError);
+}
+function noticeRemoveGroup(group) {
+  NOTICE_UI.filters.groups=NOTICE_UI.filters.groups.filter(value=>value!==group);
+  noticeSaveGroupFilters(NOTICE_UI.filters.groups);
+  NOTICE_UI.searchActive=!!(NOTICE_UI.filters.groups.length||NOTICE_UI.filters.tag||NOTICE_UI.filters.q||NOTICE_UI.filters.pending);
+  NOTICE_UI.page=1;noticeLoad().catch(noticeError);
+}
+function noticeClearGroups() {
+  NOTICE_UI.filters.groups=[];
+  noticeSaveGroupFilters([]);
+  NOTICE_UI.searchActive=!!(NOTICE_UI.filters.tag||NOTICE_UI.filters.q||NOTICE_UI.filters.pending);
+  NOTICE_UI.page=1;noticeLoad().catch(noticeError);
+}
 function noticeChooseTag(tag) { NOTICE_UI.filters.tag=tag;NOTICE_UI.searchActive=true;NOTICE_UI.page=1;noticeLoad().catch(noticeError); }
-function noticeClearSearch() { NOTICE_UI.filters={groups:[],routes:[],tag:'',q:'',pending:false};NOTICE_UI.searchActive=false;NOTICE_UI.page=1;S.useDefaults=true;renderPersonalScope();noticeLoad().catch(noticeError); }
+function noticeClearSearch() { NOTICE_UI.filters={groups:[],routes:[],tag:'',q:'',pending:false};noticeSaveGroupFilters([]);NOTICE_UI.searchActive=false;NOTICE_UI.page=1;S.useDefaults=true;renderPersonalScope();noticeLoad().catch(noticeError); }
 function noticeToggleDefault() { S.useDefaults=!S.useDefaults;NOTICE_UI.page=1;renderPersonalScope();noticeLoad().catch(noticeError); }
 function noticePage(change) { NOTICE_UI.page+=change;noticeLoad().catch(noticeError); }
 
@@ -344,7 +478,7 @@ function noticeReviewAction(button,action) {
 function noticeRenderReviewQueue(rows) {
   noticeEnsureComposer();
   const host=ne('notice-review'),panel=ne('notice-review-panel'),toggle=ne('notice-review-toggle');
-  const visible=S.auth?.role==='admin'&&rows.length>0;
+  const visible=noticeIsAdmin()&&rows.length>0;
   host.hidden=!visible;
   if(!visible) {panel.hidden=true;toggle.setAttribute('aria-expanded','false');panel.innerHTML='';return;}
   ne('notice-review-count').textContent=rows.length;
@@ -408,7 +542,7 @@ function noticeEnsureComposer() {
 function noticeOpen() {
   noticeEnsureComposer();
   ne('notice-composer').hidden=false;
-  ne('notice-pin-label').textContent=S.auth.role==='sales'?'申请置顶':'置顶';
+  ne('notice-pin-label').textContent=noticeIsAdmin()?'置顶':'申请置顶';
   noticeRenderComposeScope();
   ne('notice-expires-on').min=noticeToday();
   ne('notice-compose-title').focus();
@@ -563,7 +697,7 @@ async function noticeAction(id,action) {
     ne('notice-compose-tags').value=row.tags.join('\n');ne('notice-editor').innerHTML=row.body_html;
     ne('notice-expires-on').value=row.expires_on||'';noticeExpiryChanged();
     ne('notice-compose-pin').checked=['pending','approved'].includes(row.pin_state);ne('notice-compose-pin').disabled=true;
-    if(S.auth.role==='sales'&&row.pin_state==='approved') noticeStatus('修改后将重新审核置顶');
+    if(!noticeIsAdmin()&&row.pin_state==='approved') noticeStatus('修改后将重新审核置顶');
     return;
   }
   if(action==='delete'&&!confirm('删除这条公告？')) return;

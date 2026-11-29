@@ -3,6 +3,35 @@ import record_builder as rb
 from validity_parser import parse, derive
 MSG = {'_slug':'dixi_hei_price','id':'fixture-image','s':'测试','t':'2026-09-28 15:11:00','c':'MSC 全国-地西 10.01-14有效'}
 class ImageRateRegression(unittest.TestCase):
+    def test_transport_mode_comes_only_from_explicit_current_text(self):
+        direct=rb.base_cells('rate',dict(MSG,c='宁波直航 20GP USD100'),{},'high')['record']
+        via=rb.base_cells('rate',dict(MSG,c='宁波经新加坡转 20GP USD100'),{},'high')['record']
+        blank=rb.base_cells('rate',dict(MSG,c='宁波 20GP USD100'),{},'high')['record']
+        self.assertEqual(direct['运输方式'],'DIRECT')
+        self.assertEqual(via['运输方式'],'VIA 新加坡')
+        self.assertNotIn('运输方式',blank)
+
+    def test_rate_and_space_without_dates_use_kind_specific_end_date(self):
+        rate = rb.rate(MSG, 'Shanghai', 'Istanbul', '地西', 'MSC', '20GP', 1000)['record']
+        space = rb.space(MSG, 'Shanghai', 'Istanbul', '地西', 'MSC', 'TEST/001W',
+                         '', '', '', '', None, '现舱')['record']
+        self.assertEqual((rate['有效期起'], rate['有效期止'], rate['AI判断']),
+                         ('2026-09-28', '2026-10-05', '是'))
+        self.assertEqual((space['有效期起'], space['有效期止'], space['AI判断']),
+                         ('2026-09-28', '2026-09-30', '是'))
+
+    def test_etd_beats_cutoff_for_space_validity(self):
+        space = rb.space(MSG, 'Shanghai', 'Istanbul', '地西', 'MSC', 'TEST/001W',
+                         '2026-10-01', '2026-10-07', '', '', None, '现舱')['record']
+        self.assertEqual((space['有效期起'], space['有效期止'], space['船期ETD']),
+                         ('2026-09-28', '2026-10-07', '2026-10-07'))
+
+    def test_rate_uses_explicit_etd_when_validity_text_is_blank(self):
+        rate = rb.rate(MSG, 'Shanghai', 'Istanbul', '地西', 'MSC', '20GP', 1000,
+                       etd='2026-10-07')['record']
+        self.assertEqual((rate['有效期起'], rate['有效期止'], rate['船期ETD']),
+                         ('2026-09-28', '2026-10-07', '2026-10-07'))
+
     def test_stable_sender_metadata_comes_from_message(self):
         msg=dict(MSG,senderId='stable-sender',senderOpenDingTalkId='stable-open')
         rec=rb.base_cells('rate',msg,{'发送人ID':'forged'},'high')['record']
@@ -38,7 +67,7 @@ class ImageRateRegression(unittest.TestCase):
         return rb.t_price_card_cache(MSG, dict(type='price_card', carrier='MSC', route='地西', pol='全国基本港', rows=rows, **extra)) or []
     def test_columns_dates_and_clauses(self):
         out=self.card([{'pod':'Sines','20GP':2775,'40GP':3400,'40HQ':3400,'45HQ':4025,'validity':'10.01-10.14'}],free_days=12,notes='9.28更新',footer_notes='自2026-04.01起附加费；Sines不接45HQ')
-        self.assertEqual([(x['record']['柜型'],x['record']['海运费USD']) for x in out],[('20GP',2775),('40HQ/HC',3400),('45HQ/HC',4025)])
+        self.assertEqual([(x['record']['柜型'],x['record']['海运费USD']) for x in out],[('20GP',2775),('40GP',3400),('40HQ/HC',3400),('45HQ/HC',4025)])
         for x in out:
             r=x['record']
             self.assertEqual((r['有效期起'],r['有效期止']),('2026-10-01','2026-10-14'))
@@ -46,12 +75,12 @@ class ImageRateRegression(unittest.TestCase):
             self.assertEqual(r['目免'],12)
             self.assertIn('不接45HQ',r['备注'])
         self.assertEqual(next(x['record']['海运费USD'] for x in out if x['record']['柜型']=='45HQ/HC'), 4025)
-    def test_unequal_gp_is_preserved_for_review(self):
+    def test_gp_and_hc_are_preserved_independently(self):
         out=self.card([{'pod':'Genoa','40GP':3300,'40HQ':3400}])
         self.assertEqual({x['record']['柜型']:x['record']['海运费USD'] for x in out},{'40HQ/HC':3400,'40GP':3300})
         x=next(x for x in out if x['record']['柜型']=='40GP')
-        self.assertEqual(x['_meta']['conf'],'low')
-        self.assertIn('待确认',x['record']['备注'])
+        self.assertEqual(x['_meta']['conf'],'med')
+        self.assertNotIn('待确认',x['record'].get('备注',''))
     def test_conflicting_hq_aliases_do_not_choose_one(self):
         out=self.card([{'pod':'Genoa','40HQ':3400,'40HC':3500}])
         self.assertEqual(len(out),1)

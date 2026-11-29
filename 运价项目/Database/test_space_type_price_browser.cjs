@@ -12,7 +12,7 @@ const {chromium}=require('playwright');
     await page.goto('http://127.0.0.1:8795/',{waitUntil:'networkidle'});
     assert.equal(await page.evaluate(()=>realtimeQuoteSelection({quote:{},row:{item:{}},containerId:0},'unknown').containerType),'','an unknown container type must stay blank for review');
     await page.evaluate(()=>{
-      S.auth={user_id:'space-type-price-browser',role:'sales',views:['sales']};
+      S.auth={user_id:'space-type-price-browser',role:'sales',views:['sales']};S.features={mail_composer:true};
       S.role='sales';applyAccountAccess();$('auth-modal').hidden=true;
       setCatTab(document.querySelector('#cat-tabs button[data-tab="quote"]'));
       quoteEditorSelect('space',{quoteSource:'realtime',quoteKey:'first',carrier:'CMA',pol:'Ningbo',pod:'Santos',containerType:'20GP',totalOceanPriceUsd:1800},true);

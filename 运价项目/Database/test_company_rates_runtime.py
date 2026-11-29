@@ -33,7 +33,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
         elif target.endswith("/match/carrier"):
             data = {"result": {"id": 4528, "match_text": model["search_text"]}}
         elif target.endswith("get_product_list"):
-            data = {"content": [{"product_id": 7, "product_price": [{"price_unit": "40HQ", "currency_code": "USD", "show_price": 1200}]}]}
+            data = {"content": [{"product_id": 7,
+                                 "business_update_date": 1791535440000,
+                                 "wonUser": {"userName": "王嘉欣", "branchShortName": "经济舱",
+                                             "dingAccount": "wang-jiaxin"},
+                                 "product_price": [{"price_unit": "40HQ", "currency_code": "USD", "show_price": 1200}]}]}
         elif target.endswith("createIds"):
             data = {"task": [{"carrierId": 4528, "carrierName": "COSCO", "taskId": 7001}]}
         elif target.endswith("get_online_list"):
@@ -131,7 +135,10 @@ class CompanyRateRuntimeTests(unittest.TestCase):
         rows = self.runtime._company_pair(99,8951,8760,[],{})
         self.assertEqual({1,2},{row['product_id'] for row in rows})
         self.assertEqual([5150,5350],[row['product_price'][0]['show_price'] for row in rows])
-        self.assertEqual(1791907200000,requests[1]['valid_from'])
+        self.assertIn(1, [request.get('product_id') for request in requests],
+                      'missing grouped products are first requested by product_id')
+        self.assertIn(1791907200000, [request.get('valid_from') for request in requests],
+                      'date lookup remains available when the direct product lookup is insufficient')
 
     def test_schedule_reference_without_own_price_is_classified_without_copying_price(self):
         day = 1791993600000
@@ -143,11 +150,78 @@ class CompanyRateRuntimeTests(unittest.TestCase):
 
         rows = self.runtime._company_pair(99, 8951, 8760, [], {})
 
-        self.assertEqual(1, len(rows))
-        self.assertEqual(2, rows[0]['product_id'])
+        self.assertEqual([2, 1], [row['product_id'] for row in rows])
         self.assertEqual([{'price_unit':'40HQ','show_price':5150}], rows[0]['product_price'])
-        self.assertEqual(['1'], rows[0]['_company_associated_unpriced_products'])
+        self.assertEqual([], rows[1]['product_price'])
+        self.assertTrue(rows[1]['_company_price_unavailable'])
+        self.assertEqual(2, rows[1]['_company_parent_product_id'])
         self.assertNotIn('_company_missing_products', rows[0])
+
+    def test_comment_only_variant_is_kept_as_unpriced_row(self):
+        day = 1791993600000
+        parent = {'id': 'parent', 'product_id': 2, 'valid_from': day, 'valid_to': day + 86400000,
+                  'product_price': [{'price_unit': '40HQ', 'show_price': 5150}],
+                  'schedule_list': [{'product_id': 2}],
+                  'comments_list': [{'productId': 3, 'validFrom': day, 'validTo': day + 86400000,
+                                     'comments': '关联班期'}]}
+        self.runtime._post = lambda _payload: {'content': [parent]}
+
+        rows = self.runtime._company_pair(99, 8951, 8760, [], {})
+
+        self.assertEqual([2, 3], [row['product_id'] for row in rows])
+        self.assertEqual([], rows[1]['product_price'])
+        self.assertTrue(rows[1]['_company_price_unavailable'])
+        self.assertEqual('关联班期', rows[1]['comments_list'][0]['comments'])
+
+    def test_unowned_comment_on_a_priced_product_keeps_its_parent_product_id(self):
+        item = {'id': 'hmm-parent', 'product_id': 198741948,
+                'product_price': [{'price_unit': '20GP', 'show_price': 2151}],
+                'comments_list': [{'prepaidSurcharge': 'LSS', 'productId': None}]}
+        self.runtime._post = lambda _payload: {'content': [item]}
+
+        rows = self.runtime._company_pair(99, 8951, 2005, [], {})
+
+        self.assertEqual(198741948, rows[0]['comments_list'][0]['productId'])
+        self.assertEqual('LSS', rows[0]['comments_list'][0]['prepaidSurcharge'])
+
+    def test_expanded_product_list_replaces_outer_representative(self):
+        outer = {'id': '198741948_4_52678408_wc', 'product_id': 198741948,
+                 'item_line_id': 18850, 'line_code': 'KCB,非纺织', 'product_type': 2,
+                 'valid_from': 1794499200000, 'valid_to': 1794499200000,
+                 'carrier_info': {'carrier_id': 4545, 'carrier_code': 'HMM'},
+                 'product_price': [{'price_unit': '20GP', 'show_price': 2151}]}
+        first = {**outer, 'id': '198741948_expanded', 'comments_list': [
+            {'productId': 198741948, 'comments': '对外通知', 'prepaidSurcharge': 'LSS'}]}
+        second = {**outer, 'id': '198741949_expanded', 'product_id': 198741949,
+                  'product_price': [{'price_unit': '20GP', 'show_price': 2401}],
+                  'comments_list': [{'productId': 198741949, 'comments': '纺织品通知'}]}
+        calls = []
+        def post(payload):
+            calls.append(payload)
+            if payload['url'].endswith('/get_more_product_list'):
+                return {'content': [first, second]}
+            return {'content': [outer]}
+        self.runtime._post = post
+
+        rows = self.runtime._company_pair(99, 8951, 2005, [], {})
+
+        self.assertEqual([198741948, 198741949], [row['product_id'] for row in rows])
+        self.assertEqual(['对外通知', '纺织品通知'], [row['comments_list'][0]['comments'] for row in rows])
+        self.assertTrue(any(call['url'].endswith('/get_more_product_list') for call in calls))
+
+    def test_numeric_zero_is_last_flag_uses_total_page_fallback(self):
+        calls = []
+        def post(payload):
+            page = int(payload['body']['model'].get('page') or 0)
+            calls.append(page)
+            item = {'id': f'p{page}', 'product_id': page + 1,
+                    'product_price': [{'show_price': 1000 + page}]}
+            return {'content': [item], 'page': page + 1, 'size': 1, 'total': 2,
+                    'totalPage': 2, 'isLast': 0}
+        self.runtime._post = post
+        rows = self.runtime._company_pair(99, 8951, 8760, [], {})
+        self.assertEqual([0, 1], calls)
+        self.assertEqual([1, 2], [row['product_id'] for row in rows])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -179,14 +253,14 @@ class CompanyRateRuntimeTests(unittest.TestCase):
         self.assertEqual('partial', task['status'])
         self.assertEqual(5150, task['results'][0]['items'][0]['product_price'][0]['show_price'])
 
-    def test_associated_schedule_without_independent_price_keeps_task_partial(self):
+    def test_associated_schedule_without_independent_price_does_not_partial_task(self):
         self.runtime._company_pair = lambda *_args: [{
             'product_id': 2, 'product_price': [{'show_price': 5150}],
             '_company_associated_unpriced_products': ['1'],
         }]
         created = self.runtime.create('usr-1', 'company', {'pol': ['CNSHA'], 'pod': ['USLAX'], 'carriers': []})
         task = self.runtime.get('usr-1', created['task_id'])
-        self.assertEqual('partial', task['status'])
+        self.assertEqual('complete', task['status'])
 
     def test_explicit_date_filter_does_not_expand_outside_query(self):
         calls = []
@@ -237,6 +311,8 @@ class CompanyRateRuntimeTests(unittest.TestCase):
         company_task = self.runtime.get("usr-1", company["task_id"])
         self.assertEqual(company_task["status"], "complete")
         self.assertEqual(company_task["results"][0]["items"][0]["product_id"], 7)
+        self.assertEqual(company_task["results"][0]["items"][0]["business_update_date"], 1791535440000)
+        self.assertEqual(company_task["results"][0]["items"][0]["wonUser"]["dingAccount"], "wang-jiaxin")
 
         realtime = self.runtime.create("usr-1", "realtime", {
             **query, "container_id": 12, "weight": 10000,
@@ -271,6 +347,22 @@ class CompanyRateRuntimeTests(unittest.TestCase):
                 "pol": ["CNSHA"], "pod": ["USLAX", "USLGB", "USOAK", "USSEA"], "carriers": [],
             })
 
+    def test_create_rejects_port_group_before_company_request(self):
+        runtime = CompanyRateRuntime(
+            self.connect, {"YQN_DINGTALK_TOKEN": "test-token", "YQN_USER_ID": "99"},
+            self.runtime.gateway_url, InlineExecutor(), now=lambda: 1000,
+            master_provider=lambda _connection: {
+                "ports": [{"name": "Shanghai"}],
+                "port_groups": [{"name": "全国基本港", "label": "全国", "aliases": "全口岸"}],
+                "carriers": [],
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "请改填标准港口：全口岸"):
+            runtime.create("usr-1", "company", {
+                "pol": ["全口岸"], "pod": ["Manzanillo"], "carriers": [],
+            })
+        self.assertEqual([], GatewayHandler.calls)
+
     def test_saved_credentials_override_environment_without_restarting_runtime(self):
         current = {"token": "first", "user_id": 10}
         runtime = CompanyRateRuntime(self.connect, {"YQN_DINGTALK_TOKEN": "env", "YQN_USER_ID": "20"},
@@ -304,6 +396,25 @@ class CompanyRateRuntimeTests(unittest.TestCase):
         self.assertEqual(len(task['results']), 2)
         self.assertTrue(any(r['error'] for r in task['results']))
         self.assertTrue(task['query']['resolved_mappings'])
+
+    def test_unresolved_port_reports_mapping_error_instead_of_missing_filter(self):
+        original = self.runtime._port
+        def lookup(user, name, profile=None):
+            if name == 'USLAX':
+                raise ValueError('无法精确匹配港口：USLAX')
+            return original(user, name, profile)
+        self.runtime._port = lookup
+
+        created = self.runtime.create(
+            'usr-1', 'company',
+            {'pol': ['CNSHA'], 'pod': ['USLAX'], 'carriers': []},
+        )
+        task = self.runtime.get('usr-1', created['task_id'])
+
+        self.assertEqual('failed', task['status'])
+        self.assertIn('目的港 USLAX', task['error'])
+        self.assertIn('无法精确匹配港口', task['error'])
+        self.assertNotIn('请选择起运港和目的港', task['error'])
 
     def test_city_children_require_matching_concrete_port(self):
         responses = iter([[{'id':10,'type':4,'enName':'SANTOS'}],

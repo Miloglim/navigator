@@ -10,20 +10,64 @@ import time
 import uuid
 import threading
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 from freight_flow.core.contracts import (PRODUCTION_BATCH_STAGES, HISTORY_BATCH_STAGES, PRODUCTION_MESSAGE_STAGES,
-    DWS_TIMEOUT_SECONDS, DWS_PAGE_LIMIT, READBACK_PAGE_SIZE, NAME_RESOLVE_BATCH_LIMIT)
-from freight_flow.services.production import parse_pull, source_for_message, records_for_ledger, merge_products
-from freight_flow.services.production import partial_records, classify_quoted_followup
+    DWS_TIMEOUT_SECONDS, DWS_PAGE_LIMIT, READBACK_PAGE_SIZE, NAME_RESOLVE_BATCH_LIMIT,
+    PARTIAL_REVIEW_COMPLETE, FANOUT_RECOVERY_GUIDANCE, INITIAL_PULL_LOOKBACK_DAYS)
+from freight_flow.services.production import (parse_pull, source_for_message, records_for_ledger,
+                                              merge_products, expand_price_tiers)
+from freight_flow.services.production import (align_candidates_to_inventory, partial_records,
+                                              classify_booking_fact, classify_quoted_followup)
+from freight_flow.transport.documents import document_text
 
 LOG = logging.getLogger('production')
+MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+PORT_GROUPS_CACHE_SECONDS = 300
+
+
+def message_id(message):
+    return str(message.get('openMessageId') or message.get('messageId') or message.get('id') or '')
+
+
+def source_receipt(output):
+    """Summarize source evidence and product counts without inventing new status."""
+    partial = next((value for value in output.values()
+                    if isinstance(value, dict) and value.get('status') == PARTIAL_REVIEW_COMPLETE), {})
+    normalize = output.get('normalize') or {}
+    readback = output.get('readback') or partial.get('readback') or {}
+    coverage = output.get('coverage') or {}
+    inventory = (output.get('inventory') or {}).get('cells') or []
+    extract = (output.get('extract') or {}).get('records') or []
+    records = partial.get('records') or {}
+    if records:
+        recorded = sum(int(value or 0) for value in records.values())
+    elif isinstance(normalize, dict):
+        recorded = sum(len(rows or []) for rows in normalize.values())
+    else:
+        recorded = 0
+    identified = int(partial.get('identified') or coverage.get('priced_cells') or readback.get('expected') or recorded)
+    covered = len(readback.get('covered_ids') or [])
+    return {
+        'inventory_cells': len(inventory),
+        'extracted_items': len(extract),
+        'priced_cells': int(coverage.get('priced_cells') or 0),
+        'identified': identified,
+        'recorded': recorded,
+        'readback': covered,
+        'excluded': len(partial.get('excluded') or []),
+    }
 
 
 def hidden_subprocess_kwargs():
     """Prevent console children from allocating visible windows on Windows."""
     return {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+
+
+def initial_pull_start(now=None):
+    current = now or datetime.now()
+    return (current - timedelta(days=INITIAL_PULL_LOOKBACK_DAYS)).strftime('%Y-%m-%d %H:%M:%S')
 
 
 def atomic_json(path, value):
@@ -72,6 +116,8 @@ class Production:
         import ledger_client
         import paths
         self.ledger = ledger or ledger_client
+        self._port_group_members_cache = None
+        self._port_group_members_read_at = 0.0
         self.paths = paths
         self.wm_path = Path(paths.WATERMARK_F)
         self.history_path = self.runtime / "history-backfill.json"
@@ -82,6 +128,9 @@ class Production:
             sys.path.append(database)
         from services.submission_coverage import fingerprint
         self.fingerprint = fingerprint
+        self.duplicate_fingerprint = __import__(
+            'services.submission_coverage', fromlist=['duplicate_match_fingerprint']
+        ).duplicate_match_fingerprint
 
     def groups(self, shard, only=None):
         groups = json.loads(Path(self.paths.CHAT_SOURCES_F).read_text(encoding='utf-8'))['groups']
@@ -103,12 +152,20 @@ class Production:
                                            source, PRODUCTION_BATCH_STAGES, mode='production-batch', priority=priority))
         return runs
 
-    def enqueue_history(self, trigger_key, slug, start, end, batch_size=3):
+    def enqueue_history(self, trigger_key, slug, start, end, batch_size=3, message_plan=None):
         group = next((item for item in self.all_groups() if item["slug"] == slug), None)
         if group is None:
             raise ValueError("历史回补群不在登记清单")
-        source = {"group": group, "history_window": {"start": start, "end": end,
-                  "batch_size": max(1, int(batch_size))}}
+        history = {"start": start, "end": end, "batch_size": max(1, int(batch_size))}
+        if message_plan:
+            plan = json.loads(Path(message_plan).read_text(encoding="utf-8"))
+            group_plan = (plan.get("groups") or {}).get(slug) or {}
+            include_ids = [str(item) for item in group_plan.get("include_message_ids") or []]
+            skip_ids = [str(item) for item in group_plan.get("skip_message_ids") or []]
+            if include_ids or skip_ids:
+                history["include_message_ids"] = include_ids
+                history["skip_message_ids"] = skip_ids
+        source = {"group": group, "history_window": history}
         return self.store.enqueue(trigger_key, "history:" + slug, source,
                                   HISTORY_BATCH_STAGES, mode="history-batch")
 
@@ -189,7 +246,7 @@ class Production:
                     return saved
                 wm = json.loads(self.wm_path.read_text(encoding='utf-8')) if self.wm_path.exists() else {}
                 history = source.get('history_window') if task['mode'] == 'history-batch' else None
-                since = history['start'] if history else (wm.get(group['slug']) or datetime.now().strftime('%Y-%m-%d 00:00:00'))
+                since = history['start'] if history else (wm.get(group['slug']) or initial_pull_start())
                 envelope = self._dws(['chat', 'message', 'list', '--group', group['cid'], '--time', since,
                     '--direction', 'newer', '--page-all', '--page-limit', str(DWS_PAGE_LIMIT)], folder)
                 try:
@@ -201,92 +258,237 @@ class Production:
                 committed = json.loads(index.read_text(encoding='utf-8')) if index.exists() else {}
                 previous = committed.get('groups', committed).get(group['slug'], {})
                 ids = set(previous.get('ids', previous.get('message_ids', [])) if isinstance(previous, dict) else previous)
+                returned_messages = list(messages)
+                returned_ids = [message_id(item) for item in returned_messages]
+                already_committed_ids = []
+                existing_run_ids = []
                 # Boundary messages may be returned again; skip both the committed index and any
                 # already-persisted child run so a canary compares against the real oldest gap.
                 unprocessed = []
                 for item in messages:
-                    message_id = item.get('openMessageId') or item.get('messageId') or item.get('id')
-                    if message_id in ids:
+                    mid = message_id(item)
+                    if mid in ids:
+                        already_committed_ids.append(mid)
                         continue
-                    if self.store.trigger('source:' + group['cid'] + ':' + message_id):
+                    if self.store.trigger('source:' + group['cid'] + ':' + mid):
+                        existing_run_ids.append(mid)
                         continue
                     unprocessed.append(item)
-                messages = unprocessed
+                eligible = list(unprocessed)
+                outside_window_ids = []
+                processed_history_ids = []
                 if history:
-                    messages = [item for item in messages if str(item.get('createTime') or '') <= history['end']]
+                    bounded = []
+                    for item in eligible:
+                        mid = message_id(item)
+                        if str(item.get('createTime') or '') > history['end']:
+                            outside_window_ids.append(mid)
+                        else:
+                            bounded.append(item)
+                    eligible = bounded
                     cursor = self.history_state(group['slug'], history['start'], history['end'])
                     processed = set(cursor.get('processed_ids') or [])
-                    messages = [item for item in messages
-                                if (item.get('openMessageId') or item.get('messageId') or item.get('id')) not in processed]
-                messages.sort(key=lambda item: (str(item.get('createTime') or ''),
-                                                str(item.get('openMessageId') or item.get('messageId') or item.get('id') or '')))
+                    pending = []
+                    for item in eligible:
+                        mid = message_id(item)
+                        if mid in processed:
+                            processed_history_ids.append(mid)
+                        else:
+                            pending.append(item)
+                    eligible = pending
+                eligible.sort(key=lambda item: (str(item.get('createTime') or ''), message_id(item)))
+                skipped = []
+                if history:
+                    skip_ids = {str(item) for item in history.get('skip_message_ids') or []}
+                    include_ids = {str(item) for item in history.get('include_message_ids') or []}
+                    reviewed_ids = skip_ids | include_ids
+                    selected = []
+                    for item in eligible:
+                        mid = message_id(item)
+                        if mid in skip_ids:
+                            skipped.append(item)
+                        elif not include_ids or mid in include_ids or mid not in reviewed_ids:
+                            # Unknown messages added after preflight remain parseable; only an
+                            # explicit, evidence-backed skip list may omit source messages.
+                            selected.append(item)
+                    eligible = selected
+                deferred = []
                 target_message = source.get('message_id')
                 if target_message:
-                    target_index = next((index for index, item in enumerate(messages)
-                                         if (item.get('openMessageId') or item.get('messageId') or item.get('id')) == target_message), None)
+                    target_index = next((index for index, item in enumerate(eligible)
+                                         if message_id(item) == target_message), None)
                     if target_index != 0:
                         raise ValueError('canary 消息必须是该群当前最旧未处理消息，避免水位越过缺口')
-                    messages = [messages[0]]
+                    messages = [eligible[0]]
+                    deferred = eligible[1:]
                 elif history:
-                    messages = messages[:max(1, int(history.get('batch_size') or 1))]
+                    batch_size = max(1, int(history.get('batch_size') or 1))
+                    messages = eligible[:batch_size]
+                    deferred = eligible[batch_size:]
+                else:
+                    messages = eligible
+                selected_ids = [message_id(item) for item in messages]
+                skipped_ids = [message_id(item) for item in skipped]
+                deferred_ids = [message_id(item) for item in deferred]
+                accounted_ids = set(selected_ids + already_committed_ids + existing_run_ids
+                                    + outside_window_ids + processed_history_ids
+                                    + skipped_ids + deferred_ids)
+                unaccounted_ids = sorted(set(returned_ids) - accounted_ids)
+                if unaccounted_ids:
+                    raise RuntimeError('DWS 消息账本存在未解释ID: ' + ','.join(unaccounted_ids[:3]))
+                if target_message or history:
+                    after_messages = messages
+                else:
+                    # Normal incremental pulls may contain only already-accounted boundary messages.
+                    # The cursor can still advance because every returned ID was classified above.
+                    after_messages = returned_messages
                 saved = {'before': since, 'expected_before': None if history else wm.get(group['slug']),
                          'envelope': envelope, 'messages': messages,
-                         'after': max([since, *(m['createTime'] for m in messages)])}
+                         'returned_ids': returned_ids,
+                         'selected_ids': selected_ids,
+                         'already_committed_ids': already_committed_ids,
+                         'existing_run_ids': existing_run_ids,
+                         'outside_window_ids': outside_window_ids,
+                         'processed_history_ids': processed_history_ids,
+                         'skipped_ids': skipped_ids,
+                         'deferred_ids': deferred_ids,
+                         'returned_count': len(returned_ids),
+                         'unique_returned_count': len(set(returned_ids)),
+                         'selected_count': len(selected_ids),
+                         'accounted_count': len(accounted_ids),
+                         'unaccounted_ids': unaccounted_ids,
+                         'message_accounting_ok': not unaccounted_ids,
+                         'after': max([since, *(m['createTime'] for m in after_messages)])}
                 atomic_json(checkpoint, saved)
                 return saved
             if stage == 'fanout':
                 knowledge = self._knowledge(group)
                 children = []
+                parent_guidance = self.store.guidance(task['run_id'])
+                recovery_log = []
                 for message in results['pull']['messages']:
-                    item = source_for_message(group, message, knowledge)
+                    recovery = None
+                    try:
+                        item = source_for_message(group, message, knowledge)
+                    except ValueError as exc:
+                        if str(exc) != '图片真实所属消息元数据冲突':
+                            raise
+                        item = source_for_message(group, message, knowledge, allow_conflict_recovery=True)
+                        recovery = {'reason': str(exc), 'media_conflicts': item.get('media_conflicts') or []}
+                        item['fanout_recovery'] = recovery
+                        recovery_log.append({'message_id': item['message_id'], **recovery})
+                        response = self.ledger.report_review_issues([{
+                            'source_group': group['slug'], 'message_id': item['message_id'],
+                            'message_text': item['text'], 'media_ids': item.get('media_ids') or [],
+                            'reasons': [
+                                'fanout 图片归属冲突已自动恢复',
+                                '冲突资源：' + json.dumps(recovery['media_conflicts'], ensure_ascii=False),
+                                '处理方式：疑义图片只展示不解析，消息继续进入视觉、抽取和独立复核；如仍不能证实则进入待核。',
+                            ],
+                        }])
+                        if not response.get('ok'):
+                            raise RuntimeError('fanout 恢复后的待核回执未确认')
                     stages = [s for s in PRODUCTION_MESSAGE_STAGES if s != 'vision' or item.get('parse_media_ids')]
+                    duplicate = self.store.exact_duplicate_source(item)
+                    if duplicate:
+                        item['duplicate_candidate'] = duplicate
+                        response = self.ledger.report_review_issues([{
+                            'source_group': group['slug'],
+                            'message_id': item['message_id'],
+                            'message_text': item['text'],
+                            'media_ids': item.get('media_ids') or [],
+                            'reasons': [
+                                '疑似10分钟内跨群精确重复',
+                                '候选原消息：%s / %s' % (duplicate['group'], duplicate['message_id']),
+                                '处理方式：请确认保留哪条；本条仍进入解析，不自动删除',
+                            ],
+                        }])
+                        if not response.get('ok'):
+                            raise RuntimeError('精确重复提醒未确认保存')
                     child = self.store.enqueue('source:' + group['cid'] + ':' + item['message_id'],
                         'message:' + group['slug'] + ':' + item['message_id'], item,
                         stages, mode='production-message')
+                    guidance = parent_guidance or (FANOUT_RECOVERY_GUIDANCE if recovery else '')
+                    if guidance:
+                        self.store.guide(child, guidance)
                     self.store.depend(task['run_id'], child)
                     children.append(child)
+                if recovery_log:
+                    atomic_json(folder / 'fanout-recovery.json', recovery_log)
                 return {'children': children, 'messages': len(children)}
             if stage == 'reconcile':
                 children = self.store.children(task['run_id'])
-                expected = len(results['pull']['messages'])
+                pull = results['pull']
+                if pull.get('message_accounting_ok') is False or pull.get('unaccounted_ids'):
+                    raise RuntimeError('DWS 消息账本存在未解释缺口，不推进水位')
+                selected_ids = [str(item) for item in (pull.get('selected_ids') or
+                                                      [message_id(row) for row in pull.get('messages') or []])]
+                child_ids = [str(child.get('message_id') or '') for child in children]
+                expected = len(selected_ids)
                 closed_states = ('DONE', 'PARTIAL_REVIEW_COMPLETE')
-                if len(children) != expected or any(c['status'] not in closed_states for c in children):
+                if (len(children) != expected or set(child_ids) != set(selected_ids)
+                        or any(c['status'] not in closed_states for c in children)):
                     raise RuntimeError('逐消息交付未完成，不推进水位')
                 receipts = []
+                terminal_counts = {'done': 0, 'partial_review': 0, 'noise': 0, 'followup': 0}
+                source_totals = {'inventory_cells': 0, 'extracted_items': 0, 'priced_cells': 0,
+                                 'identified': 0, 'recorded': 0, 'readback': 0, 'excluded': 0}
                 for child in children:
                     output = self.store.results(child['id'])
+                    delivery = {'run_id': child['id'], 'message_id': child.get('message_id') or '',
+                                'status': child['status'], **source_receipt(output)}
+                    for key in source_totals:
+                        source_totals[key] += int(delivery.get(key) or 0)
                     noise = child.get('noise_resolution')
                     if noise:
-                        receipts.append({'run_id': child['id'], 'noise_reason': noise['reason']})
+                        terminal_counts['noise'] += 1
+                        delivery.update({'terminal': 'NOISE', 'noise_reason': noise['reason']})
                     elif output.get('classify', {}).get('decision') == 'followup':
-                        receipts.append({'run_id': child['id'], 'followup_reference': output['classify'],
+                        terminal_counts['followup'] += 1
+                        delivery.update({'terminal': 'FOLLOWUP', 'followup_reference': output['classify'],
                                          'review_issue_acknowledged': True})
                     elif output.get('classify', {}).get('decision') == 'noise':
-                        receipts.append({'run_id': child['id'], 'noise_reason': output['classify']['reason']})
+                        terminal_counts['noise'] += 1
+                        delivery.update({'terminal': 'NOISE', 'noise_reason': output['classify']['reason']})
                     elif output.get('readback', {}).get('ok'):
-                        receipts.append({'run_id': child['id'], **output['readback']})
+                        terminal_counts['done'] += 1
+                        delivery.update({'terminal': 'DONE', **output['readback']})
                     elif any(isinstance(value, dict) and value.get('ok')
                              and value.get('status') == 'PARTIAL_REVIEW_COMPLETE'
                              for value in output.values()):
+                        terminal_counts['partial_review'] += 1
                         receipt = next(value for value in output.values()
                                        if isinstance(value, dict) and value.get('ok')
                                        and value.get('status') == 'PARTIAL_REVIEW_COMPLETE')
-                        receipts.append({'run_id': child['id'], **receipt})
+                        delivery.update({'terminal': 'REVIEW', **receipt})
                     else:
                         raise RuntimeError('消息缺送审读回证明')
-                receipt = {'ok': True, 'messages': expected, 'receipts': receipts}
+                    receipts.append(delivery)
+                accounted_ids = set(pull.get('returned_ids') or [])
+                classified_ids = set(pull.get('already_committed_ids') or []) | set(
+                    pull.get('existing_run_ids') or []) | set(pull.get('outside_window_ids') or []) | set(
+                    pull.get('processed_history_ids') or []) | set(pull.get('skipped_ids') or []) | set(
+                    pull.get('deferred_ids') or []) | set(selected_ids)
+                if accounted_ids and classified_ids != accounted_ids:
+                    raise RuntimeError('DWS 消息分类集合与返回集合不一致，不推进水位')
+                receipt = {'ok': True, 'messages': expected, 'selected_count': expected,
+                           'returned_count': int(pull.get('returned_count') or len(accounted_ids) or expected),
+                           'accounted_count': len(classified_ids),
+                           'terminal_counts': terminal_counts, 'source': source_totals,
+                           'receipts': receipts}
                 atomic_json(folder / 'delivery.json', receipt)
                 return receipt
             if stage == 'history_cursor':
                 history = source['history_window']
                 ids = [m.get('openMessageId') or m.get('messageId') or m.get('id')
                        for m in results['pull']['messages']]
+                ids += results['pull'].get('skipped_ids') or []
                 return self.commit_history(group['slug'], history, ids)
             if stage == 'watermark':
                 if not results['reconcile']['ok']:
                     raise ValueError('缺少逐消息对账')
-                self.commit_cursor(group['slug'], results['pull'])
-                return {'before': results['pull']['before'], 'after': results['pull']['after'], 'ok': True}
+                cursor = self.commit_cursor(group['slug'], results['pull'])
+                return {'before': results['pull']['before'], 'after': results['pull']['after'], **cursor}
             raise ValueError('未知生产阶段: ' + stage)
         if stage == 'prepare':
             return self.prepare(source, folder)
@@ -304,6 +506,7 @@ class Production:
             else:
                 result = self.agent.execute(task, results)
             if stage == 'classify':
+                result = classify_booking_fact(prepared, result)
                 result = classify_quoted_followup(prepared, result)
                 if result.get('decision') == 'followup':
                     response = self.ledger.report_review_issues([{
@@ -347,12 +550,20 @@ class Production:
 
     def compare_source_cells(self, source, results):
         from freight_flow.services.workflow import coverage
-        from freight_flow.services.production import normalize_candidate_dates
+        from freight_flow.services.production import (
+            align_candidates_to_inventory, backfill_booking_spaces, expand_combined_ports,
+            expand_multi_etd_rows, is_unsupported_container,
+            normalize_candidate_dates, normalize_candidate_ports)
         from datetime import date
         anchor = date.fromisoformat(source['message_time'][:10])
         options = {'source_text': source.get('text', ''), 'week_as_validity': source.get('week_as_validity') is True}
-        records = [normalize_candidate_dates(r, anchor, **options) for r in results['extract']['records']]
-        inventory = [normalize_candidate_dates(r, anchor, **options) for r in results['inventory']['cells']]
+        record_rows = expand_multi_etd_rows(results['extract']['records'], source.get('text', ''), anchor)
+        inventory_rows = expand_multi_etd_rows(results['inventory']['cells'], source.get('text', ''), anchor)
+        records = [normalize_candidate_dates(normalize_candidate_ports(r), anchor, **options)
+                   for r in record_rows if not is_unsupported_container(r)]
+        inventory = [normalize_candidate_dates(normalize_candidate_ports(r), anchor, **options)
+                     for r in inventory_rows if not is_unsupported_container(r)]
+        inventory = expand_combined_ports(inventory, 'pod')
         items, references, identities = [], [], {}
         for rows, pod_key in ((records, '目的港'), (inventory, 'pod')):
             for row in rows:
@@ -384,13 +595,39 @@ class Production:
                 match = matches[index]
                 if match.get('status') == 'resolved':
                     row[key] = match['canonical']
-        records = merge_products(records)
-        return coverage(records, inventory)
+        group_slug = source.get('group', {}).get('slug')
+        records = align_candidates_to_inventory(records, inventory)
+        records = backfill_booking_spaces(records, inventory, source.get('text', ''))
+        records = merge_products(expand_price_tiers(records, group_slug))
+        inventory = expand_price_tiers(inventory, group_slug)
+        return coverage(records, inventory, port_groups=self.port_group_members())
+
+    def port_group_members(self):
+        """Read canonical group membership once for source-group coverage matching."""
+        now = time.monotonic()
+        if (self._port_group_members_cache is not None
+                and now - self._port_group_members_read_at < PORT_GROUPS_CACHE_SECONDS):
+            return self._port_group_members_cache
+        groups = {}
+        reader = getattr(self.ledger, 'master', None)
+        if callable(reader):
+            response = reader(full=True)
+            data = response.get('data', response) if isinstance(response, dict) else {}
+            if response.get('ok', True):
+                for row in data.get('portGroups') or []:
+                    name = str(row.get('n') or '').strip()
+                    members = {str(value).strip() for value in str(row.get('m') or '').split(',') if str(value).strip()}
+                    if name and members:
+                        groups[name] = members
+        self._port_group_members_cache = groups
+        self._port_group_members_read_at = now
+        return groups
 
     def media_source(self, source, folder):
         """Rebuild ownership from the immutable pull receipt for pre-fix queued sources."""
         task = getattr(self.execution, 'task', None)
-        if not task or not source.get('media_ids'):
+        if not task or not (source.get('media_ids') or source.get('file_resources')
+                            or 'fileId:' in str(source.get('text') or '')):
             return source
         with self.store.connect() as db:
             parents = [r[0] for r in db.execute('SELECT parent FROM dependencies WHERE child=?', (task['run_id'],))]
@@ -404,8 +641,10 @@ class Production:
                 if (verified['text'] != source['text'] or verified['message_time'] != source['message_time']
                         or set(verified['display_media_ids']) != set(source.get('display_media_ids') or source['media_ids'])):
                     raise ValueError('原始拉取回执与排队来源不一致，禁止改写来源')
+                if 'file_ids' in source and set(verified['file_ids']) != set(source.get('file_ids') or []):
+                    raise ValueError('原始拉取回执的群文件与排队来源不一致，禁止改写来源')
                 ownership_fields = ('display_media_ids', 'parse_media_ids', 'quoted_media_ids',
-                                    'media_messages', 'media_roles')
+                                    'media_messages', 'media_roles', 'file_resources', 'file_ids')
                 corrected = {**source, **{field: verified[field] for field in ownership_fields}}
                 changed = {field: {'before': source.get(field), 'verified': verified[field]}
                            for field in ownership_fields if source.get(field) != verified[field]}
@@ -453,6 +692,34 @@ class Production:
         digest = hashlib.sha256(read_file_bytes(image)).hexdigest()
         return image, digest, media + image.suffix.lower()
 
+    def materialize_file(self, folder, resource):
+        resource_id = str(resource.get('resource_id') or '')
+        if not resource_id or '/' in resource_id or '\\' in resource_id or resource_id in ('.', '..'):
+            raise ValueError('群文件资源ID无法安全对应本地文件')
+        file_folder = folder / 'files' / hashlib.sha256(resource_id.encode()).hexdigest()
+        file_folder.mkdir(parents=True, exist_ok=True)
+        candidates = [path for path in file_folder.rglob('*') if path.is_file()
+                      and not path.name.startswith('artifact-')]
+        if not candidates:
+            self._dws(['chat', '+messages-resource-download', '--type', 'fileId',
+                       '--resource-id', resource_id, '--output', './'], file_folder)
+            candidates = [path for path in file_folder.rglob('*') if path.is_file()]
+        if len(candidates) != 1:
+            raise RuntimeError('群文件下载未取得唯一文件: ' + resource_id)
+        downloaded = candidates[0]
+        if downloaded.stat().st_size > MAX_ATTACHMENT_BYTES:
+            raise ValueError('群文件超过 50MB 安全上限: ' + str(resource.get('name') or resource_id))
+        original_name = str(resource.get('name') or downloaded.name)
+        suffix = downloaded.suffix.lower() or Path(original_name).suffix.lower()
+        canonical = file_folder / ('artifact-' + hashlib.sha256(resource_id.encode()).hexdigest()[:16] + suffix)
+        if not canonical.exists():
+            shutil.copyfile(filesystem_path(downloaded), filesystem_path(canonical))
+        elif read_file_bytes(canonical) != read_file_bytes(downloaded):
+            raise ValueError('同一下载目录中的群文件内容冲突，禁止覆盖')
+        digest = hashlib.sha256(read_file_bytes(canonical)).hexdigest()
+        parsed = document_text(canonical, original_name)
+        return canonical, digest, original_name, parsed
+
     def prepare(self, source, folder):
         source = self.media_source(source, folder)
         display_media = source.get('display_media_ids') or source.get('media_ids') or []
@@ -460,7 +727,8 @@ class Production:
         parse_media = set(display_media if configured_parse is None else configured_parse)
         prepared = {**source, 'image_paths': [], 'image_hashes': {}, 'image_files': [],
                     'display_image_paths': [], 'display_image_hashes': {},
-                    'display_image_failures': {}}
+                    'display_image_failures': {}, 'document_paths': [], 'document_hashes': {},
+                    'document_files': [], 'document_metadata': [], 'document_text': ''}
         target = Path(self.ledger.images_dir())
         for media in display_media:
             try:
@@ -479,6 +747,19 @@ class Production:
             if media in parse_media:
                 prepared['image_paths'].append(path)
                 prepared['image_hashes'][path] = digest
+        document_blocks = []
+        for resource in source.get('file_resources') or []:
+            file_path, digest, original_name, parsed = self.materialize_file(folder, resource)
+            resolved = str(file_path.resolve())
+            prepared['document_paths'].append(resolved)
+            prepared['document_hashes'][resolved] = digest
+            prepared['document_files'].append(original_name)
+            prepared['document_metadata'].append({
+                'name': original_name, 'sha256': digest,
+                'sheets': parsed.get('sheets') or [], 'pages': parsed.get('pages') or [],
+                'truncated': parsed['truncated'], 'suffix': parsed['suffix']})
+            document_blocks.append(parsed['text'])
+        prepared['document_text'] = '\n\n'.join(document_blocks)
         atomic_json(folder / 'source.json', prepared)
         return prepared
 
@@ -491,7 +772,13 @@ class Production:
             text=True, encoding='utf-8', errors='replace', timeout=DWS_TIMEOUT_SECONDS,
             **hidden_subprocess_kwargs())
         if result.returncode:
+            diagnostic = '\n'.join(part for part in (result.stdout, result.stderr) if part)
+            if 'watermark changed concurrently:' in diagnostic:
+                return {'ok': True, 'concurrent': True, 'before': pull['expected_before'],
+                        'after': pull['after'], 'diagnostic': diagnostic.strip()}
             raise RuntimeError('水位提交失败或被其他采集并发推进；保留对账回执')
+        return {'ok': True, 'concurrent': False, 'before': pull['expected_before'],
+                'after': pull['after']}
 
     def history_state(self, slug, start, end):
         if not self.history_path.exists():
@@ -542,15 +829,15 @@ class Production:
             if row['payload'].get('消息原文') != source['text']:
                 continue
             payload = {**row['payload'], **(row.get('resolved') or {})}
-            actual[self.fingerprint(row['kind'], payload)] = row['id']
-        expected = {self.fingerprint(kind, r) for kind, items in records.items() for r in items}
+            actual[self.duplicate_fingerprint(row['kind'], payload)] = row['id']
+        expected = {self.duplicate_fingerprint(kind, r) for kind, items in records.items() for r in items}
         return expected, actual
 
     def submit(self, source, records, folder):
         expected, actual = self.covered(source, records)
         receipts = []
         for kind, items in records.items():
-            missing = [r for r in items if self.fingerprint(kind, r) not in actual]
+            missing = [r for r in items if self.duplicate_fingerprint(kind, r) not in actual]
             for batch in self.ledger.chunks(missing):
                 self.write_guard()
                 response = self.ledger.submit_missing(kind, batch)
@@ -572,6 +859,36 @@ class Production:
         missing = expected - actual.keys()
         match_mode = 'exact'
         if missing:
+            # The ledger may intentionally split one source record into several
+            # products (for example, "EMC/COSCO/ONE" becomes three carrier rows).
+            # Its signed submission coverage is the authority for that expansion;
+            # still require every returned entry to be present in this source's
+            # pending rows before accepting it.
+            task = getattr(self.execution, 'task', None)
+            submission_path = (self.runtime / 'artifacts' / task['run_id'] / 'submission.json'
+                               if task else None)
+            covered_ids = None
+            if submission_path and submission_path.is_file():
+                saved = json.loads(submission_path.read_text(encoding='utf-8'))
+                by_entry = {row.get('entry_id'): row['id'] for row in self.pending_rows(source)}
+                receipt_ids = []
+                receipt_ok = False
+                for receipt in saved.get('receipts') or []:
+                    coverage = receipt.get('coverage') or {}
+                    entries = coverage.get('entries') or []
+                    if (not coverage.get('ok') or coverage.get('missing') or not entries
+                            or any(entry.get('message_id') != source['message_id'] for entry in entries)
+                            or any(entry.get('entry_id') not in by_entry for entry in entries)):
+                        receipt_ids = []
+                        break
+                    receipt_ok = True
+                    receipt_ids.extend(by_entry[entry['entry_id']] for entry in entries)
+                if receipt_ok:
+                    covered_ids = sorted(set(receipt_ids))
+                    match_mode = 'submission_coverage'
+        else:
+            covered_ids = sorted(actual[k] for k in expected)
+        if missing and covered_ids is None:
             rows = self.pending_rows(source)
             partial_rows = [row for row in rows
                             if row['payload'].get('partial_review') is True
@@ -599,8 +916,6 @@ class Production:
                 match_mode = 'partial_product_counts'
             else:
                 raise RuntimeError('送审读回缺 ' + str(len(missing)) + ' 个真实产品，保留水位')
-        else:
-            covered_ids = sorted(actual[k] for k in expected)
         result = {'ok': True, 'expected': len(expected), 'covered_ids': covered_ids,
                   'match_mode': match_mode}
         if settle_issue:
@@ -623,8 +938,8 @@ class Production:
         rows = [row for row in self.pending_rows(source)
                 if row.get('review_status') in ('awaiting', 'approved')
                 and row['payload'].get('消息原文') == source['text']]
-        expected = {self.fingerprint(kind, rec) for kind, items in records.items() for rec in items}
-        actual = {self.fingerprint(row['kind'], {**row['payload'], **(row.get('resolved') or {})})
+        expected = {self.duplicate_fingerprint(kind, rec) for kind, items in records.items() for rec in items}
+        actual = {self.duplicate_fingerprint(row['kind'], {**row['payload'], **(row.get('resolved') or {})})
                   for row in rows}
         if (not covered_ids or {row['id'] for row in rows} != set(covered_ids)
                 or len(rows) != len(covered_ids) or actual != expected):
@@ -676,6 +991,44 @@ class Production:
                 'message_text': source['text'], 'reasons': reasons, 'response': response})
             return True
 
+    def deliver_batch_review(self, task, results, reason):
+        """Terminal fanout handoff: preserve every source message and release the group lane."""
+        if task.get('mode') != 'production-batch' or task.get('stage') != 'fanout':
+            return False
+        source = json.loads(task['input'])
+        group = source['group']
+        messages = (results.get('pull') or {}).get('messages') or []
+        issues = []
+        for message in messages:
+            try:
+                item = source_for_message(group, message, '', allow_conflict_recovery=True)
+                message_id = item['message_id']
+                message_text = item['text']
+                media_ids = item.get('media_ids') or []
+            except Exception:
+                message_id = (message.get('openMessageId') or message.get('messageId')
+                              or message.get('id') or 'batch:' + task['run_id'])
+                message_text = message.get('text') or message.get('content') or ''
+                media_ids = sorted({resource.get('resourceId')
+                                    for item in (message.get('quotedMessage') or {}, message)
+                                    for resource in item.get('resourceRefs') or []
+                                    if resource.get('resourceId')})
+            issues.append({'source_group': group['slug'], 'message_id': message_id,
+                           'message_text': message_text, 'media_ids': media_ids,
+                           'reasons': ['fanout 自动重试耗尽：' + str(reason),
+                                       '当前批次未推进水位；原始消息与图片引用已转待核问题。',
+                                       '后续拉取不会被本批次阻塞，可由人工结合原文和原图处理。']})
+        response = self.ledger.report_review_issues(issues) if issues else {'ok': True, 'data': {'count': 0}}
+        if not response.get('ok'):
+            raise RuntimeError('fanout 待核问题回执未确认')
+        receipt = {'ok': True, 'status': PARTIAL_REVIEW_COMPLETE, 'failed_stage': 'fanout',
+                   'failure_reason': str(reason), 'completed_stages': ['pull'],
+                   'identified': 0, 'records': {'rates': 0, 'space': 0},
+                   'pending_ids': [], 'review_issue_acknowledged': True}
+        atomic_json(self.runtime / 'artifacts' / task['run_id'] / 'fanout-review.json',
+                    {'issues': issues, 'response': response, 'receipt': receipt})
+        return receipt
+
     def deliver_partial(self, task, results, reason):
         """Persist every usable product and a visible review issue before ending the child."""
         if task.get('mode') != 'production-message':
@@ -689,6 +1042,12 @@ class Production:
             candidates = (results.get('coverage') or {}).get('records')
         if candidates is None:
             candidates = (results.get('extract') or {}).get('records') or []
+        inventory = (results.get('inventory') or {}).get('cells') or []
+        if isinstance(candidates, dict):
+            candidates = {kind: align_candidates_to_inventory(rows or [], inventory)
+                          for kind, rows in candidates.items()}
+        else:
+            candidates = align_candidates_to_inventory(candidates, inventory)
         partial = partial_records(source, candidates, failed_stage, reason, completed_stages)
         records = partial['records']
         self.resolve_partial_names(source, records)
@@ -807,26 +1166,25 @@ class Production:
                 if not response.get('ok') or len(results) != len(batch):
                     raise RuntimeError('部分交付前的台账字段归一无完整回执')
                 for record, validation in zip(batch, results):
-                    # Keep invalid source values visible in the note, then mirror the ledger's
-                    # canonical projection. Candidates that become the same product are collapsed
-                    # with their raw evidence retained instead of being resubmitted indistinguishably.
+                    # Keep unresolved source values in their business fields. Blanking them
+                    # before dedupe can collapse distinct destinations or origins into one row.
                     source_markers = []
                     canonical = dict(validation.get('resolved') or {})
                     for field in (validation.get('name_resolution') or {}).get('fields') or []:
                         matches = field.get('matches') or []
-                        if matches and all(item.get('status') != 'resolved' for item in matches):
-                            canonical[field.get('field')] = ''
+                        if (matches and all(item.get('status') != 'resolved' for item in matches)
+                                and not field.get('legacy_ok')):
+                            key = field.get('field')
+                            original = str(record.get(key) or '').strip()
+                            if key and original:
+                                canonical[key] = original
                     for key, value in canonical.items():
                         original = str(record.get(key) or '').strip()
                         if not value and original:
-                            marker = '原始%s=%s' % (key, original)
-                            source_markers.append(marker)
-                            note = str(record.get('备注') or '').strip()
-                            if marker not in note:
-                                record['备注'] = ';'.join(filter(None, (note, marker)))
-                        record[key] = value
+                            canonical[key] = original
+                        record[key] = canonical[key]
                     passed = validation.get('ok') is True
-                    fingerprint = self.fingerprint(kind, record)
+                    fingerprint = self.duplicate_fingerprint(kind, record)
                     existing = by_fingerprint.get(fingerprint)
                     if existing is None:
                         by_fingerprint[fingerprint] = record

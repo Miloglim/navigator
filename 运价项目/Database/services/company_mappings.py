@@ -7,7 +7,8 @@ def mapping_form(body, master) -> CompanyMappingForm:
     if kind not in ('port', 'carrier'):
         raise ValueError('请选择港口或船司')
     name = str(body.get('local_name') or '').strip()
-    rows = master['ports' if kind == 'port' else 'carriers']
+    field = 'ports' if kind == 'port' else 'carriers'
+    rows = master[field] if isinstance(master, dict) else getattr(master, field)
     profile = local_mapping_profile(name, kind, rows)
     primary = 'name' if kind == 'port' else 'code'
     local = next((r for r in rows if r.get(primary) == profile['canonical']), None)

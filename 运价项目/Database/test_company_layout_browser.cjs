@@ -12,14 +12,20 @@ const fs=require('fs');
       const internal='[部分解析待核] 卡在coverage；明确报价格未覆盖 45 格，示例: [大段内部数据]；来源行=image:1:row:3';
       const html=fieldHtml({key:'remark',label:'备注',type:'textarea',full:true},{remark:internal});
       const host=document.createElement('div');host.innerHTML=html;const textarea=host.querySelector('textarea');
-      return {visible:visibleBusinessRemark(internal),shown:textarea.value,internal:textarea.dataset.internalRemark,normal:visibleBusinessRemark('包含 EFS 与 LWS，按原图确认；来源行=image:1:row:4')};
+      const ttHost=document.createElement('div');
+      ttHost.innerHTML=fieldHtml({key:'transit_days',label:'T/T 航程（天）',type:'int'},{transit_days:'18-25'});
+      const ttInput=ttHost.querySelector('input');
+      return {visible:visibleBusinessRemark(internal),shown:textarea.value,internal:textarea.dataset.internalRemark,normal:visibleBusinessRemark('包含 EFS 与 LWS，按原图确认；来源行=image:1:row:4'),ttType:ttInput.type,ttValue:ttInput.value};
     });
     assert.equal(remarkDisplay.visible,'','internal coverage diagnostics must not render as a business remark');
     assert.equal(remarkDisplay.shown,'','pending editor must not expose internal partial diagnostics');
     assert.equal(remarkDisplay.internal,'来源行=image:1:row:3','source-row evidence remains internal for coverage identity');
     assert.equal(remarkDisplay.normal,'包含 EFS 与 LWS，按原图确认','normal business remarks remain visible');
+    assert.equal(remarkDisplay.ttType,'text','invalid integer input must remain visible instead of a blank number control');
+    assert.equal(remarkDisplay.ttValue,'18-25','pending editor must show the exact transit-day value that failed validation');
     await page.evaluate(()=>{
       S.auth={user_id:'fixture',role:'sales',views:['sales']};
+      S.carrierList=[{n:'MAERSK',c:'MAERSK',e:'MAERSK',a:'MSK',u:'https://www.maersk.com/'}];
       S.role='sales';
       applyAccountAccess();
       $('auth-modal').hidden=true;
@@ -27,11 +33,13 @@ const fs=require('fs');
       $('sales-table-wrap').hidden=false;
       $('company-rate-results').hidden=false;
       $('sales-source-local').hidden=true;
-      $('sf-ctype').value='40HQ/HC';
+      $('sf-ctype').value='';
       renderCompanyTask('company',{status:'complete',results:[{fresh:true,items:[{
         product_id:42,carrier_info:{carrier_code:'MAERSK'},line_code:'ASAS2',trans_day:26,
         valid_from:1792627200000,valid_to:1793404800000,
-        product_price:[{price_unit:'40HQ',currency_code:'USD',show_price:5614}],
+        business_update_date:1791535440000,
+        wonUser:{userName:'王嘉欣',branchShortName:'经济舱',dingAccount:'wang-jiaxin'},
+        product_price:[{price_unit:'20GP',currency_code:'USD',show_price:5002},{price_unit:'40GP',currency_code:'USD',show_price:5302},{price_unit:'40HQ',currency_code:'USD',show_price:5614},{price_unit:'NOR',currency_code:'USD',show_price:5229},{price_unit:'45HQ',currency_code:'USD',show_price:6000}],
         comments_list:[{productId:42,commentsSchedule:[{schedule:1,line_code:'EF4'},{schedule:4,line_code:'EL2'}],comments:'Price subject to space confirmation',profitDescription:'USD 0-50',internal_comments:'Confirm before quoting'}],
         from_terminal_info:{terminal_en_name:'SHANGHAI'},to_terminal_info:{terminal_en_name:'NAVEGANTES'}
       }]}]});
@@ -46,36 +54,36 @@ const fs=require('fs');
       }]}]});
     });
     const sourceGroupTab=page.locator('#cat-tabs button[data-tab="group"]');
-    assert(await sourceGroupTab.isHidden(),'sales accounts must not see the source-group page');
-    assert.equal(await page.evaluate(()=>{
-      const button=document.querySelector('#cat-tabs button[data-tab="group"]');
-      button.hidden=false;
-      setCatTab(button);
-      return currentCatTab();
-    }),'rates','sales accounts cannot open the source-group page directly');
+    assert(await sourceGroupTab.isVisible(),'sales accounts can use the source-group page');
     await page.evaluate(()=>{
       S.auth={user_id:'fixture-admin',role:'admin',views:['sales','ops','config','account','monitor']};
       applyAccountAccess();
     });
     assert(await sourceGroupTab.isVisible(),'admin accounts can see the source-group page');
-    assert(await page.locator('#cat-tabs [data-tab="space"]').isHidden(),'seat tab stays hidden for regular admin');
-    assert(await page.locator('#cat-tabs [data-tab="dyn"]').isHidden(),'notice tab stays hidden for regular admin');
-    await page.evaluate(()=>{
-      S.auth={user_id:'fixture-superadmin',role:'superadmin',views:['sales','ops','config','account','monitor']};
-      applyAccountAccess();
-    });
-    assert(await sourceGroupTab.isVisible(),'superadmin accounts can see the source-group page');
-    assert(await page.locator('#cat-tabs [data-tab="space"]').isVisible(),'superadmin accounts can see the seat tab');
-    assert(await page.locator('#cat-tabs [data-tab="dyn"]').isVisible(),'superadmin accounts can see the notice tab');
-    assert(await page.locator('#cat-tabs [data-tab="board"]').isHidden(),'formal builds keep the development-only message board hidden');
-    assert.equal(await page.locator('#ops-ownership-control').evaluate(node=>node.hidden),false,'superadmin accounts can see ownership controls');
-    assert.equal(await page.locator('#view-account > .ops-tabs').evaluate(node=>node.hidden),false,'superadmin accounts can see all account tabs');
-    assert.equal(await page.locator('#view-account .ops-tabs [data-tab="system"]').evaluate(node=>node.hidden),false,'superadmin accounts can see account administration');
-    assert.equal(await page.locator('#view-account .ops-tabs [data-tab="publishers"]').evaluate(node=>node.hidden),false,'superadmin accounts can see publisher administration');
+    assert(await page.locator('#cat-tabs [data-tab="space"]').isVisible(),'admin accounts can see the seat tab');
+    assert(await page.locator('#cat-tabs [data-tab="dyn"]').isVisible(),'admin accounts can see the notice tab');
     await page.evaluate(()=>{
       S.auth={user_id:'fixture',role:'sales',views:['sales']};
+      S.role='sales';
       applyAccountAccess();
     });
+    assert.equal(await page.locator('#company-rate-company .company-operator-link').getAttribute('href'),'dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=wang-jiaxin');
+    const carrierLink=page.locator('#company-rate-company .company-rate-table .qrow td[data-label="承运人"] .carrier-link');
+    assert.equal(await carrierLink.getAttribute('href'),'https://www.maersk.com/','company carrier code links to its configured website');
+    assert.equal(await carrierLink.innerText(),'MAERSK');
+    const companyGrid=await page.evaluate(()=>{
+      const table=document.querySelector('#company-rate-company .company-rate-table');
+      const width=cls=>Math.round(table.querySelector('thead th.'+cls).getBoundingClientRect().width);
+      const prices=Array.from(table.querySelectorAll('thead th.company-price-head'),th=>Math.round(th.getBoundingClientRect().width));
+      return {layout:getComputedStyle(table).tableLayout,carrier:width('company-carrier-head'),route:width('company-route-head'),prices,columns:table.querySelectorAll('thead th').length};
+    });
+    assert.equal(companyGrid.layout,'fixed','internal inquiry columns keep fixed widths');
+    assert.equal(companyGrid.columns,14,'combined route field removes one redundant column');
+    assert(companyGrid.carrier>=70&&companyGrid.route>=170,'carrier and combined route receive stable readable widths: '+JSON.stringify(companyGrid));
+    assert.equal(new Set(companyGrid.prices).size,1,'cabinet price columns are evenly distributed');
+    assert((await page.locator('#company-rate-company .company-updated-cell').innerText()).includes('10-09'));
+    assert((await page.locator('#company-rate-company .company-operator-cell').innerText()).includes('王嘉欣'));
+    assert(!(await page.locator('#company-rate-company .company-operator-cell').innerText()).includes('经济舱'),'company branch stays out of the operator cell');
     const hiddenAncestors=await page.locator('#company-rate-company .sales-disclosure').evaluate(button=>{
       const result=[];
       for(let node=button;node;node=node.parentElement){
@@ -92,6 +100,8 @@ const fs=require('fs');
     assert.equal(await page.locator('#company-rate-company .drow > td').getAttribute('colspan'),
       String(await page.locator('#company-rate-company .sales-rate-table thead th').count()),'single-container detail spans the full table');
     assert((await page.locator('#company-rate-company .company-detail-header').innerText()).includes('周一(EF4) · 周四(EL2)'));
+    assert((await page.locator('#company-rate-company .company-detail-header').innerText()).includes('10-09'));
+    assert((await page.locator('#company-rate-company .company-detail-header').innerText()).includes('王嘉欣'));
     assert(await page.locator('#company-rate-realtime .company-detail-header').count()===1);
     assert(await page.locator('#company-rate-realtime .company-detail-body .company-detail-section').count()>=1);
     assert((await page.locator('#company-rate-realtime .company-detail-body').innerText()).includes('燃油附加费'));

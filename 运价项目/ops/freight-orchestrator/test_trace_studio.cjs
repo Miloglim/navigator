@@ -18,7 +18,11 @@ assert(html.includes("PARTIAL_REVIEW_COMPLETE:'部分已送审'"), 'partial revi
 assert(html.includes('.child-row>span:nth-child(2)'), 'message tree overflow handling missing');
 assert(html.includes("(partial||rb.ok)?'INGESTED'"), 'partial output must not look like waiting');
 assert(html.includes("state.roots.filter(needsReview)"), 'partial child review filter missing');
-assert(html.includes("$('m-issues').textContent=state.roots.filter(needsReview).length"), 'partial child top metric missing');
+assert(html.includes('function updateQualityMetric()'), 'quality-aware top metric missing');
+assert(html.includes("const count=Number(health.recent_total)||alerts.length||state.roots.filter(needsReview).length"), 'partial child fallback metric missing');
+for (const marker of ['quality-alert-banner', 'recognition_omission', 'runtimeQualitySection', '识别质量告警']) {
+  assert(html.includes(marker), `missing quality alert marker: ${marker}`);
+}
 assert(html.includes("n.kind==='message'?'MSG'"), 'message graph node type missing');
 assert(html.includes('if(n.runId)b.onclick=()=>openRun(n.runId,detail.id)'), 'message graph drill-down missing');
 assert(html.includes("back.textContent='返回群链路'"), 'message graph return action missing');
@@ -35,6 +39,9 @@ assert(html.includes("viewRoot.display_status||viewRoot.status"), 'review-needed
 assert(html.includes('root.review_root'), 'historical reviews must be nested under one group row');
 assert(html.includes("review.className='root-review-link'"), 'historical review drill-down control missing');
 assert(html.includes("const pullText=viewRoot.pull_time?'最近拉取 '"), 'production tree latest pull label missing');
+assert(html.includes('const selectedBefore=state.selectedRun'), 'initial load must distinguish first selection from a refresh');
+assert(html.includes("Promise.all([jsonFetch('/api/health'),loadRuntime(),loadIndex(forceIndex===true)])"), 'health, runtime, and trace index must load in parallel');
+assert(html.includes('RUNTIME_POLL_SECONDS*1000'), 'runtime polling must use the shared interval constant');
 for (const marker of ['分片编排', 'shard-board', 'shard-card', 'shard_offsets_seconds', '个分片 ·', '展开查看群名单']) {
   assert(html.includes(marker), `missing shard orchestration marker: ${marker}`);
 }
@@ -51,6 +58,12 @@ assert.deepEqual(Array.from(childNodes, node => [node.id, node.title, node.statu
   ['child-1', 'msg-1', 'DONE'],
   ['child-2', 'msg-2', 'FAILED'],
 ]);
+const progressSource = html.match(/function groupMessageProgress\(counts\)\{[\s\S]*?\n\}/);
+assert(progressSource, 'groupMessageProgress function missing');
+const progressContext = vm.createContext({});
+vm.runInContext(progressSource[0], progressContext);
+assert.equal(progressContext.groupMessageProgress({total: 2, ingested: 2, completed: 0}),
+  '2 条消息 · 2 已入库');
 assert(html.includes('renderWatermarkTimeline'), 'watermark timeline renderer missing');
 assert(html.includes('上次水位'), 'watermark timeline start label missing');
 assert(html.includes('root-row.working'), 'working group animation missing');
@@ -63,4 +76,7 @@ assert(html.includes('fmtShortDateTime(item.created,true)'), 'trigger time missi
 assert(html.includes('card.title=`${item.trigger_key}'), 'raw trigger key should be available only as tooltip');
 assert(html.includes("postTraceAction('acknowledge_review'"), 'review acknowledgement action missing');
 assert(html.includes("REVIEWED:'已处置'"), 'reviewed status label missing');
+for (const marker of ['自动工单', 'runtimeIssueSection', '/api/issues?limit=30', '安全回放中', '业务问题会转人工', 'counts.CLOSED', '已恢复']) {
+  assert(html.includes(marker), `missing automatic issue workflow marker: ${marker}`);
+}
 console.log('PASS: Trace Studio resolution controls and inline script');

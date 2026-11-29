@@ -6,6 +6,7 @@ from pathlib import Path
 from core.company_rates_contracts import COMPANY_RATE_DDL, COMPANY_MAPPING_ROUTE, COMPANY_MAPPING_SAVE_ROUTE, COMPANY_MAPPING_PROBE_ROUTE
 from ops import company_mappings as store
 from ops.company_rates import CompanyRateRuntime
+from services.company_mappings import mapping_form
 from services.company_rates import local_mapping_profile
 from transport.access_rules import authorize
 from transport.company_rate_routes import build_company_rate_routes
@@ -83,6 +84,18 @@ class MappingTests(unittest.TestCase):
         self.runtime.environ['YQN_USER_ID']='9876543210123'
         self.runtime.mapping_save(self.form())
         self.assertEqual(self.runtime._carrier(9876543210123,'MSK')['id'],4550)
+
+    def test_mapping_form_accepts_loaded_master_object(self):
+        class MasterFixture:
+            ports = MASTER['ports']
+            carriers = MASTER['carriers']
+
+        form = mapping_form({
+            'kind':'port','local_name':'Pecém','company_id':20467,
+            'company_code':'BRPEC','company_name':'PECEM','status':'confirmed',
+        }, MasterFixture())
+        self.assertEqual(form['local_name'],'Pecém')
+        self.assertEqual(form['company_code'],'BRPEC')
 
     def test_invalid_local_id_and_country_rejected(self):
         for patch in ({'local_name':'UNKNOWN'},{'company_id':True},{'company_id':0},

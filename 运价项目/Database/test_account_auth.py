@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import gzip
 import json
 import secrets
 import tempfile
@@ -65,6 +66,7 @@ def verify_account_http(case, connection_factory):
                     case.assertEqual(request(path)[0], 401, path)
                 case.assertEqual(request("/api/message-board")[0], 404)
                 case.assertEqual(request("/api/message-board/create", {"content": "development only"})[0], 404)
+                case.assertEqual(request("/api/dev/source-files?message_id=test")[0], 404)
                 case.assertEqual(request("/api/validate", {})[0], 401)
                 cookies = {}
                 identities = {}
@@ -222,6 +224,40 @@ class AccountAuthTests(unittest.TestCase):
             with self.assertRaisesRegex(PermissionError, "中心管理库"):
                 manual_server.auth_setup({"name":"local-admin","password":"fixture-pass"})
 
+    def test_explicit_local_password_fallback_keeps_migrated_account_usable(self):
+        with tempfile.TemporaryDirectory(prefix="freight-local-fallback-") as directory:
+            database = Path(directory) / "isolated.db"
+            connection = manualdb.connect(database)
+            try:
+                manualdb.save_operator(connection, {
+                    "name": "legacy-sales", "role": "sales",
+                    "password_hash": manual_server.password_hash("fixture-pass"),
+                })
+            finally:
+                connection.close()
+            sid = ""
+            try:
+                with patch.dict(manual_server.CFG, {
+                        "center_auth_url": "https://center.example",
+                        "allow_local_login_fallback": True,
+                    }, clear=False), \
+                        patch.object(manual_server, "conn", side_effect=lambda: manualdb.connect(database)), \
+                        patch.object(manual_server.center_auth, "login_persistent",
+                                     side_effect=manual_server.center_auth.CenterAuthError("账号或密码错误")):
+                    result, sid, refresh_token = manual_server.auth_login(
+                        {"name": "legacy-sales", "password": "fixture-pass"}, "127.0.0.1")
+                    self.assertEqual(result["user"]["name"], "legacy-sales")
+                    self.assertEqual(refresh_token, "")
+                    self.assertIn(sid, manual_server.LOCAL_FALLBACK_SESSIONS)
+                    handler = manual_server.Handler.__new__(manual_server.Handler)
+                    handler.headers = {"Cookie": f"freight_session={sid}"}
+                    handler._pending_auth_headers = {}
+                    session = handler._session()
+                    self.assertEqual(session["auth_source"], "local_fallback")
+                    self.assertEqual(session["name"], "legacy-sales")
+            finally:
+                manual_server.LOCAL_FALLBACK_SESSIONS.discard(sid)
+
     def test_center_outage_preserves_existing_browser_session(self):
         sid = "center-outage-session"
         with tempfile.TemporaryDirectory(prefix="freight-center-outage-") as directory:
@@ -377,6 +413,28 @@ class AccountAuthTests(unittest.TestCase):
                 self.assertEqual(response.headers["Content-Type"], "font/woff2")
                 self.assertIn("immutable", response.headers["Cache-Control"])
                 self.assertEqual(response.read(4), b"wOF2")
+        finally:
+            server.shutdown()
+            thread.join(timeout=10)
+            server.server_close()
+
+    def test_large_text_responses_support_gzip(self):
+        server = manual_server.FreightHTTPServer(("127.0.0.1", 0), manual_server.Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{server.server_port}/",
+                headers={"Accept-Encoding": "gzip"},
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers["Content-Encoding"], "gzip")
+                self.assertIn("Accept-Encoding", response.headers["Vary"])
+                compressed = response.read()
+            body = gzip.decompress(compressed)
+            self.assertIn(b"<!DOCTYPE html>", body[:100])
+            self.assertGreater(len(body), len(compressed))
         finally:
             server.shutdown()
             thread.join(timeout=10)

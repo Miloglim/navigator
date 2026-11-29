@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping, TypedDict, Literal, NotRequired
 
 API_VERSION = "2026-09"
+NAVIGATOR_APP_VERSION = "6.135.0"
 ALIAS_PAGE_SIZE = 50
 ALIAS_PAGE_MAX_SIZE = 200
 
@@ -23,7 +24,7 @@ CONTEXT_ALIAS_SCOPE = "sender+carrier+group"
 SUBMISSION_COVERAGE_VERSION = 2
 SUBMISSION_IDENTITY_FIELDS = ('来源群', '消息ID', '发送人', '消息时间', '消息原文', '起运港', '目的港', '船司', '柜型',
     '航线服务', '目的码头', '船期ETD', '有效期起', '有效期止', '船名航次', '舱位类型',
-    '箱量', '目免', '亏舱费', 'T/T航程', '备注', '币种')
+    '箱量', '目免', '亏舱费', '亏舱费币种', 'T/T航程', '备注', '币种')
 ROLE_SUPERADMIN = "superadmin"
 ROLE_ADMIN = "admin"
 ROLE_OPERATOR = "operator"
@@ -36,11 +37,19 @@ AUTH_LOGOUT_ROUTE = "/api/auth/logout"
 AUTH_SETUP_ROUTE = "/api/auth/setup"
 AUTH_STATUS_ROUTE = "/api/auth/status"
 LIVENESS_ROUTE = "/api/health/live"
+CONTENT_VERSION_ROUTE = "/api/content-version"
+DEV_SOURCE_FILES_ROUTE = "/api/dev/source-files"
+SPACE_TABLE_ROUTE = "/api/space_table"
+SPACE_OFFERS_ROUTE = "/api/space_offers"
+SPACE_OFFERS_QTY_PARAM = "space_qty_min"
+SPACE_OFFERS_ETD_TO_PARAM = "space_etd_to"
 CENTER_NAVIGATOR_DASHBOARD_ROUTE = "/api/center/navigator/dashboard"
-SALES_SCOPED_GET = frozenset({"/api/rates", "/api/space", "/api/rates_grouped", "/api/space_grouped", "/api/sales/groups", "/api/pending", "/api/audit", "/api/audit-hints", "/api/group-stats", "/api/queue-stats"})
+SALES_SCOPED_GET = frozenset({"/api/rates", "/api/space", SPACE_OFFERS_ROUTE, SPACE_TABLE_ROUTE, "/api/rates_grouped", "/api/space_grouped", "/api/sales/groups", "/api/pending", "/api/audit", "/api/audit-hints", "/api/group-stats", "/api/queue-stats"})
 SALES_GROUP_SUMMARY_ROUTE = "/api/sales/groups"
 SALES_GROUP_VISIT_ROUTE = "/api/sales/groups/visit"
+SALES_GROUP_HISTORY_CLEAR_ROUTE = "/api/sales/groups/history/clear"
 SALES_GROUP_NAME_MAX_LENGTH = 512
+SALES_GROUP_HISTORY_LIMIT = 8
 SALES_PORT_FILTER_MAX = 3
 
 class SalesGroupVisitRequest(TypedDict):
@@ -48,6 +57,29 @@ class SalesGroupVisitRequest(TypedDict):
 
 class SalesGroupVisitResult(TypedDict):
     click_count: int
+
+
+class SalesGroupHistoryClearResult(TypedDict):
+    cleared: int
+
+
+class SalesGroupSummaryRow(TypedDict):
+    name: str
+    region: str
+    rates: int
+    space: int
+    latest: str
+
+
+class SalesGroupHistoryRow(SalesGroupSummaryRow):
+    click_count: int
+    last_clicked_at: str
+
+
+class SalesGroupSummary(TypedDict):
+    rows: list[SalesGroupSummaryRow]
+    history: list[SalesGroupHistoryRow]
+    order: str
 
 DISPLAY_MODE_PARAM = "display_mode"
 DISPLAY_MODE_PREFERRED = "preferred"
@@ -102,7 +134,7 @@ def account_avatar_groups():
     ]} for sex, label in ACCOUNT_AVATAR_SEXES]
 ACCOUNT_PREFERENCE_MAX_ITEMS = 50
 ACCOUNT_DISPLAY_NAME_MAX_LENGTH = 64
-ACCOUNT_CONTAINER_TYPES = ("20GP", "40HQ/HC", "40NOR", "45HQ/HC")
+ACCOUNT_CONTAINER_TYPES = ("20GP", "40HQ/HC", "40GP", "40NOR", "45HQ/HC")
 ACCOUNT_ROUTE_REGION_ORDER = ("欧地线", "美加线", "拉美线", "亚洲线", "澳新线", "非洲线")
 
 
@@ -233,6 +265,9 @@ def fail(error: str, code: str) -> Dict[str, Any]:
 
 # Additive sales filters: legacy valid remains a single-day overlap query.
 SALES_VALID_SINCE_PARAM = "valid_since"
+SALES_ETD_SINCE_PARAM = "etd_since"
+SALES_INCLUDE_EXPIRED_PARAM = "include_expired"
+SALES_EXPIRED_LOOKBACK_DAYS = 30
 SALES_SEARCH_QUERY_PARAM = "q"
 SALES_GLOBAL_QUERY_PARAM = "global_query"
 PORT_ROUTES_FIELD = "routes_list"
@@ -279,13 +314,22 @@ class PendingBulkApprovalResult(TypedDict):
     held_by_group: int  # Passed rows held by a failed or out-of-scope sibling.
 
 # Independent products on the same port pair must survive staging and release.
-QUOTE_VARIANT_FIELDS = {"航线服务": "service_name", "目的码头": "destination_terminal"}
+QUOTE_VARIANT_FIELDS = {
+    "航线服务": "service_name",
+    "目的码头": "destination_terminal",
+    "柜型细分": "container_variant",
+    "运输方式": "transport_mode",
+    "价格分类": "price_category",
+}
 SPACE_DESTINATION_SCOPE_FIELDS = ("目的港", "航线", "航线服务")
 
 
 class QuoteVariantFields(TypedDict, total=False):
     service_name: str  # Explicit carrier service; empty preserves legacy behavior.
     destination_terminal: str  # Explicit terminal within the destination port.
+    container_variant: str  # Legacy 40GP compatibility only; new records use container_type=40GP.
+    transport_mode: str  # DIRECT, VIA <terminal...>, TRANS, or blank; independent from business route.
+    price_category: str  # Explicit section such as GENERAL RATE / HAZ RATE; DG and general are separate products.
 
 
 class PendingSourceListResult(TypedDict):
@@ -302,7 +346,7 @@ AGENT_PENDING_REPAIR_ROUTE = "/api/agent/pending/repair"
 AGENT_PENDING_SUPPRESS_ROUTE = "/api/agent/pending/suppress"
 AGENT_PENDING_REPAIR_FIELDS = frozenset({"起运港", "目的港", "船司", "航线", "柜型",
     "海运费USD", "价格USD", "币种", "有效期起", "有效期止", "有效期船期", "目免", "备注",
-    "航线服务", "目的码头", "船期ETD", "船名航次", "舱位类型", "AI判断"})
+    "航线服务", "目的码头", "船期ETD", "船名航次", "舱位类型", "箱量", "箱型箱量", "AI判断"})
 AGENT_MASTER_ENTITIES = frozenset({"port", "alias"})
 
 
@@ -359,8 +403,10 @@ class PublisherDecisionResult(TypedDict, total=False):
 # Sales sorting is applied to the entire filtered result before pagination.
 SALES_SORT_PARAM = "sort"
 SALES_SORT_DIRECTION_PARAM = "direction"
-SALES_SORT_FIELDS = frozenset({"etd", "validity", "synced_at", "price",
-                               "price_20gp", "price_40hq", "price_40nor", "price_45hq"})
+SALES_PREVIEW_PARAM = "preview"
+SALES_PREVIEW_SCAN_BATCH = 200
+SALES_SORT_FIELDS = frozenset({"etd", "validity", "synced_at", "message_time", "price",
+                               "price_20gp", "price_40gp", "price_40hq", "price_40nor", "price_45hq"})
 SALES_SORT_DIRECTIONS = frozenset({"asc", "desc"})
 
 SALES_45_HIGH_CUBE_TYPE = "45HQ/HC"

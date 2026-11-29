@@ -46,7 +46,7 @@
 
 | 组 | 列 | 性质 | 备注 |
 |---|---|---|---|
-| **核心值** | `pol` `pod` `carrier` `route` `container_type` `freight_usd`/`price_usd` `box_qty` `space_type` `vessel_voyage` `transit_days` `free_days` `dead_freight` | 结构化，参与指纹与身份键 | 全部归一到主数据 |
+| **核心值** | `pol` `pod` `carrier` `route` `transport_mode` `container_type` `freight_usd`/`price_usd` `box_qty` `space_type` `vessel_voyage` `transit_days` `free_days` `dead_freight` `dead_freight_currency` | 结构化，参与指纹与身份键；`route` 是业务航线，`transport_mode` 是 `DIRECT/VIA …/TRANS`；亏舱费币种独立于海运费 `currency` | 全部归一到主数据或受控枚举 |
 | **时间三件套** | `valid_from` `valid_to`（解析后 ISO）· `etd`（开船日 ISO）· `message_time`（群消息时间，排序用） | 结构 | `status`/过期由这几列**现算** |
 | **溯源原文** | `validity_raw`（原文"9.13"/"ETD 9.16"）· `cutoff_raw`（截关原文）· `box_desc`（箱型箱量原文）· `message_text`（逐字原文，判重参与方） | 只读给人看，永不参与计算 | ⚠️ `validity_raw` 与 `etd` 不是重复：448 行两者都有、**值相同 0 次**，因为一个是原样抄、一个是解析结果 |
 | **系统列** | `content_key`(指纹 UNIQUE) `mid`(消息ID) `supersedes`(留痕指回旧行) `status` `overridden_time` `synced_at` `origin` `ai_flag` `image_url` `image_file` | 机器写 | 其中 `image_url`/`image_file` **是同义双列**（见 3.B） |

@@ -79,6 +79,73 @@ def verify_identity(case, conn):
 
 
 class PublisherIdentityTests(unittest.TestCase):
+    def test_bind_moves_inactive_placeholder_identity_to_existing_login(self):
+        conn=sqlite3.connect(':memory:');conn.row_factory=sqlite3.Row
+        try:
+            db.init_schema(conn)
+            old=identities.resolve(conn,{'来源群':'黑海群','发送人':'Hank张','发送人ID':'hank-sender'},db.now_cn())
+            db.save_operator(conn,{'name':'hank@example.com','role':'operator'})
+            uid=conn.execute("SELECT user_id FROM operators WHERE name='hank@example.com'").fetchone()[0]
+            conn.execute("UPDATE operators SET display_name='Hank张' WHERE user_id=?",(uid,))
+            target=conn.execute('SELECT publisher_id FROM operators WHERE user_id=?',(uid,)).fetchone()[0]
+            conn.execute("INSERT INTO pending_records(publisher_id,entry_id,kind,payload,check_status,review_status) VALUES(?,?,?,?,?,?)",
+                         (old,'history-entry','rates',json.dumps({'来源群':'黑海群','发送人':'Hank张'},ensure_ascii=False),'passed','awaiting'))
+            conn.commit()
+            choices=identities.choices(conn,uid)
+            self.assertIn(old,{row['publisher_id'] for row in choices['bindable']})
+            result=binding(conn,'hank@example.com',old)
+            self.assertEqual(result['data']['publisher_id'],target)
+            self.assertEqual(conn.execute('SELECT publisher_id FROM pending_records WHERE entry_id=?',( 'history-entry',)).fetchone()[0],target)
+            self.assertIsNone(conn.execute("SELECT 1 FROM operators WHERE publisher_id=? AND active=0",(old,)).fetchone())
+            self.assertEqual(conn.execute('SELECT merged_into FROM quote_publishers WHERE publisher_id=?',(old,)).fetchone()[0],target)
+        finally:conn.close();db.invalidate_master()
+
+    def test_confirmed_person_claims_existing_login_by_unique_display_name(self):
+        conn=sqlite3.connect(':memory:');conn.row_factory=sqlite3.Row
+        try:
+            db.init_schema(conn)
+            old=identities.resolve(conn,{'来源群':'黑海群','发送人':'Hank张','发送人ID':'hank-sender'},db.now_cn())
+            db.save_operator(conn,{'name':'hank@example.com','role':'operator'})
+            uid=conn.execute("SELECT user_id FROM operators WHERE name='hank@example.com'").fetchone()[0]
+            conn.execute("UPDATE operators SET display_name='Hank张' WHERE user_id=?",(uid,))
+            target=conn.execute('SELECT publisher_id FROM operators WHERE user_id=?',(uid,)).fetchone()[0]
+            conn.commit()
+            bound,created=identities.ensure_person(conn,['sender:hank-sender'],{'Hank张'},db.now_cn(),match_existing=True)
+            conn.commit()
+            self.assertEqual(bound,target)
+            self.assertFalse(created)
+            self.assertEqual(conn.execute('SELECT publisher_id FROM publisher_dingtalk_ids WHERE identity_key=?',('sender:hank-sender',)).fetchone()[0],target)
+            self.assertIsNone(conn.execute('SELECT 1 FROM operators WHERE publisher_id=? AND active=0',(old,)).fetchone())
+        finally:conn.close();db.invalidate_master()
+
+    def test_legacy_active_login_merge_requires_explicit_retire(self):
+        conn=sqlite3.connect(':memory:');conn.row_factory=sqlite3.Row
+        try:
+            db.init_schema(conn)
+            old=identities.resolve(conn,{'来源群':'欧洲群','发送人':'赵丹丹','发送人ID':'alicia-sender'},db.now_cn())
+            old_account=conn.execute("SELECT user_id,name FROM operators WHERE publisher_id=? AND role='operator'",(old,)).fetchone()
+            conn.execute("UPDATE operators SET active=1,password_hash='legacy-hash' WHERE user_id=?",(old_account['user_id'],))
+            db.save_operator(conn,{'name':'alicia@example.com','role':'operator'})
+            uid=conn.execute("SELECT user_id FROM operators WHERE name='alicia@example.com'").fetchone()[0]
+            target=conn.execute('SELECT publisher_id FROM operators WHERE user_id=?',(uid,)).fetchone()[0]
+            conn.execute("INSERT INTO pending_records(publisher_id,entry_id,kind,payload,check_status,review_status) VALUES(?,?,?,?,?,?)",
+                         (old,'legacy-entry','rates',json.dumps({'来源群':'欧洲群','发送人':'赵丹丹'},ensure_ascii=False),'passed','awaiting'))
+            conn.commit()
+            candidate=next(row for row in identities.choices(conn,uid,'赵丹丹')['bindable'] if row['publisher_id']==old)
+            self.assertTrue(candidate['requires_legacy_retire'])
+            with self.assertRaisesRegex(ValueError,'明确确认'):
+                binding(conn,'alicia@example.com',old)
+            account=detail(conn,uid,{})['data']
+            result=identities.bind(conn,{'user_id':uid,'publisher_id':old,'retire_user_id':old_account['user_id'],
+                'expected_signature':account['signature'],'_actor':'fixture-admin','_actor_id':'fixture-admin'},db.now_cn())
+            self.assertEqual(result['data']['publisher_id'],target)
+            retired=conn.execute('SELECT active,password_hash,note FROM operators WHERE user_id=?',(old_account['user_id'],)).fetchone()
+            self.assertEqual(0,retired['active'])
+            self.assertIsNone(retired['password_hash'])
+            self.assertIn(uid,retired['note'])
+            self.assertEqual(conn.execute('SELECT publisher_id FROM pending_records WHERE entry_id=?',( 'legacy-entry',)).fetchone()[0],target)
+        finally:conn.close();db.invalidate_master()
+
     def test_name_scoped_exclusion_can_remove_unique_unopened_placeholder_by_user_id(self):
         conn=sqlite3.connect(':memory:');conn.row_factory=sqlite3.Row
         try:

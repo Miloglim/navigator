@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>运价接口文档</title>
+  <style>
+    :root{--ink:#102a43;--muted:#64748b;--line:#d9e2ec;--soft:#f5f8fb;--brand:#174f7a;--code:#0f2538;--accent:#167a5b}
+    *{box-sizing:border-box}body{margin:0;background:#eef3f7;color:var(--ink);font:14px/1.65 "Microsoft YaHei",Arial,sans-serif}
+    main{max-width:1080px;margin:0 auto;padding:36px 24px 72px}.hero{padding:34px;border-radius:10px;background:linear-gradient(135deg,#123c5b,#1e6386);color:#fff}
+    .eyebrow{font-size:11px;letter-spacing:.12em;opacity:.72}.hero h1{margin:8px 0 10px;font-size:30px}.hero p{max-width:760px;margin:0;color:#dbeaf3}
+    nav{display:flex;gap:16px;flex-wrap:wrap;margin:18px 0 24px}nav a{color:var(--brand);text-decoration:none;font-weight:600}nav a:hover{text-decoration:underline}
+    section{margin:20px 0;padding:24px;border:1px solid var(--line);border-radius:9px;background:#fff}section h2{margin:0 0 14px;font-size:20px}section h3{margin:20px 0 8px;font-size:15px}
+    p{color:var(--muted)}code{font-family:Consolas,"Courier New",monospace}code.inline{padding:2px 5px;border-radius:4px;background:var(--soft);color:#164e73}
+    .endpoint{display:grid;grid-template-columns:66px minmax(0,1fr);gap:14px;align-items:start;padding:13px 0;border-bottom:1px solid var(--line)}.endpoint:last-child{border-bottom:0}
+    .method{display:inline-flex;justify-content:center;padding:3px 7px;border-radius:4px;background:#e8f4ff;color:#155a8a;font:700 11px Consolas,monospace}.endpoint b{display:block;font-family:Consolas,monospace;overflow-wrap:anywhere}.endpoint small{color:var(--muted)}
+    pre{overflow:auto;margin:10px 0 0;padding:16px;border-radius:7px;background:var(--code);color:#e8f0f7;font:12px/1.65 Consolas,"Courier New",monospace;white-space:pre-wrap}
+    .copy-button{margin-top:10px;padding:8px 12px;border:1px solid #b9cde0;border-radius:6px;background:#fff;color:var(--brand);font:600 12px "Microsoft YaHei",Arial,sans-serif;cursor:pointer}
+    .copy-button:hover{background:#f4f8fb}
+    table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-size:11px;background:var(--soft)}td code{overflow-wrap:anywhere}
+    .note{padding:13px 15px;border-left:3px solid #d3a94b;background:#fff9eb;color:#785b18}.ok{border-left-color:var(--accent);background:#eef8f4;color:#245d4c}
+    @media(max-width:720px){main{padding:18px 14px 48px}.hero{padding:24px 20px}.hero h1{font-size:24px}section{padding:18px}.endpoint{grid-template-columns:1fr}.method{width:max-content}table{display:block;overflow:auto}th,td{min-width:120px}}
+  </style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <div class="eyebrow">NAVIGATOR 运价数据接口</div>
+    <h1>运价接口文档</h1>
+    <p>使用账号资料页创建的客户端密钥，读取已发布且可供客户使用的运价。接口仅返回公开字段，不返回群聊原文、图片、内部备注或审核数据。</p>
+  </header>
+  <nav><a href="#auth">身份认证</a><a href="#start">快速调用</a><a href="#endpoints">接口列表</a><a href="#params">查询参数</a><a href="#discover">参数发现</a><a href="#response">返回示例</a><a href="#errors">错误处理</a></nav>
+
+  <section id="auth">
+    <h2>身份认证</h2>
+    <p>在账号资料页的“接口接入”中创建凭证。创建后，客户端密钥只显示一次，请立即保存。每次请求放入请求头：</p>
+    <pre>Authorization: Bearer nav_sec_xxxxxxxxxxxxxxxxx</pre>
+    <div class="note">不要在前端代码、截图、日志或公开仓库中保存客户端密钥。泄露后请立即在账号资料页撤销并重新创建。</div>
+  </section>
+
+  <section id="start">
+    <h2>快速调用</h2>
+    <p>当前接口地址：<code class="inline" id="api-base-url">正在读取当前地址…</code></p>
+    <pre id="quick-curl">正在生成调用示例…</pre>
+    <button type="button" id="copy-quick-curl" class="copy-button">复制调用示例</button>
+    <p class="ok">成功响应统一使用 <code class="inline">{ ok, data, error? }</code> 结构。</p>
+  </section>
+
+  <section id="endpoints">
+    <h2>接口列表</h2>
+    <div class="endpoint"><span class="method">GET</span><div><b>/api/partner/v1/rates</b><small>查询当前有效运价，支持分页和筛选。</small></div></div>
+    <div class="endpoint"><span class="method">GET</span><div><b>/api/partner/v1/rates/facets</b><small>列出当前运价中实际可用、可直接查询的港口、航线、船司和柜型及数量。</small></div></div>
+    <div class="endpoint"><span class="method">GET</span><div><b>/api/partner/v1/rates/suggest</b><small>按关键词联想某一维度可查询的精确值，适合输入框自动补全。</small></div></div>
+    <div class="endpoint"><span class="method">GET</span><div><b>/api/partner/v1/rates/{rate_id}</b><small>按运价编号读取单条运价及其生命周期状态。</small></div></div>
+    <div class="endpoint"><span class="method">GET</span><div><b>/api/partner/v1/rates/changes</b><small>按更新时间增量读取新增、变更、过期和已被替代的正式运价。</small></div></div>
+    <div class="endpoint"><span class="method">GET</span><div><b>/api/partner/v1/openapi.json</b><small>读取机器可解析的 OpenAPI 描述。该地址无需身份认证。</small></div></div>
+  </section>
+
+  <section id="params">
+    <h2>查询参数</h2>
+    <div class="note" id="pending-release-note" hidden>当前正式服务尚未完成本次发布；下方新增的多选、关键词、排序、有效期与更新时间筛选会在下一次受控发布后生效。</div>
+    <table><thead><tr><th>参数</th><th>说明</th><th>示例</th></tr></thead><tbody>
+      <tr><td><code>origin</code></td><td>起运港，可逗号分隔多选，最多 3 个；接受规范英文港口名、港群英文名或中文名称。</td><td><code>Shanghai,Ningbo</code> / <code>China Base Ports</code> / <code>全国基本港</code></td></tr>
+      <tr><td><code>destination</code></td><td>目的港，可逗号分隔多选，最多 3 个；接受规范英文港口名、港群英文名或中文名称。</td><td><code>Rotterdam,Hamburg</code> / <code>Europe Base Ports</code> / <code>欧洲基本港</code></td></tr>
+      <tr><td><code>carrier</code></td><td>船司代码，可逗号分隔多选，最多 10 个。</td><td><code>MSC,PA</code></td></tr>
+      <tr><td><code>container_type</code></td><td>柜型，可逗号分隔多选，最多 5 个；40HQ 会自动归一为 40HQ/HC。</td><td><code>20GP,40HQ</code></td></tr>
+      <tr><td><code>trade_lane</code></td><td>航线标识，可逗号分隔多选，最多 10 个；接受英文代码或中文名称。</td><td><code>EUROPE &amp; MEDITERRANEAN,MEXICO</code> / <code>欧地线</code></td></tr>
+      <tr><td><code>valid_on</code></td><td>指定某天有效，格式 YYYY-MM-DD。</td><td><code>2026-11-09</code></td></tr>
+      <tr><td><code>valid_since</code></td><td>只返回有效期截止日不早于该日期的报价。</td><td><code>2026-11-09</code></td></tr>
+      <tr><td><code>include_expired</code></td><td>设为 1 时包含最近 30 天内已过期报价，默认只看当前有效。</td><td><code>1</code></td></tr>
+      <tr><td><code>keyword</code></td><td>关键词搜索港口、船司、航线、船名、备注或原文，最多 64 个字符。</td><td><code>Rotterdam</code></td></tr>
+      <tr><td><code>sort</code></td><td>排序字段：price、price_20gp、price_40gp、price_40hq、price_40nor、price_45hq、etd、validity、updated_at。</td><td><code>price</code></td></tr>
+      <tr><td><code>direction</code></td><td>排序方向，asc 或 desc，默认 asc。</td><td><code>asc</code></td></tr>
+      <tr><td><code>cursor</code></td><td>下一页游标，使用上页返回的 next_cursor。</td><td><code>50</code></td></tr>
+      <tr><td><code>limit</code></td><td>每页数量，范围 1 至 100，默认 50。</td><td><code>20</code></td></tr>
+      <tr><td><code>updated_since</code></td><td>只返回该时间之后更新或发布的报价，ISO 日期或时间；运价列表和增量接口都支持。</td><td><code>2026-11-09T00:00:00+08:00</code></td></tr>
+    </tbody></table>
+    <p>整条报价按港群发布时，起运港或目的港会返回该港群的英文标准名，例如 <code class="inline">China Base Ports</code>、<code class="inline">South China Base Ports</code>、<code class="inline">Europe Base Ports</code>。国家名不是港口名；只有已配置为港群别名的写法（如 <code class="inline">United Kingdom</code>）可以直接查询，<code class="inline">Netherlands</code>、<code class="inline">Portugal</code> 等国家名不会匹配。</p>
+    <h3>可用航线标识</h3>
+    <p><code class="inline">SOUTHEAST ASIA</code>、<code class="inline">EAST COAST SOUTH AMERICA</code>、<code class="inline">WEST COAST SOUTH AMERICA</code>、<code class="inline">MEXICO</code>、<code class="inline">CARIBBEAN</code>、<code class="inline">CENTRAL AMERICA</code>、<code class="inline">EUROPE &amp; MEDITERRANEAN</code>、<code class="inline">EUROPE BASE PORTS</code>、<code class="inline">WEST MEDITERRANEAN</code>、<code class="inline">EAST MEDITERRANEAN</code>、<code class="inline">MEDITERRANEAN</code>、<code class="inline">ADRIATIC</code>、<code class="inline">BLACK SEA</code>、<code class="inline">NORTH AFRICA</code>、<code class="inline">RED SEA</code>、<code class="inline">MIDDLE EAST</code>、<code class="inline">INDIA &amp; PAKISTAN</code>、<code class="inline">INDONESIA</code>、<code class="inline">THAILAND &amp; VIETNAM</code>、<code class="inline">US EAST COAST</code>、<code class="inline">US WEST COAST</code>、<code class="inline">US GULF</code>、<code class="inline">AUSTRALIA &amp; NEW ZEALAND</code>、<code class="inline">WEST AFRICA</code>、<code class="inline">SOUTH AFRICA</code>、<code class="inline">EAST AFRICA</code>、<code class="inline">JAPAN &amp; KOREA</code></p>
+    <p><code class="inline">EUROPE &amp; MEDITERRANEAN</code> 是欧地线总范围，会同时查询欧基港、地西、地中海、地东、地黑、黑海、亚得里亚海、北非、希腊、北欧和波罗的海；只需单一区域时可使用后面的细分参数。</p>
+    <p>航线参数同时接受英文代码和中文名称，例如 <code class="inline">EUROPE &amp; MEDITERRANEAN</code> 与 <code class="inline">欧地线</code> 等价，<code class="inline">WEST MEDITERRANEAN</code> 与 <code class="inline">地西</code> 等价。返回结果中的航线字段统一输出英文代码。</p>
+    <p>如果正式运价暂时没有可识别的英文航线，仍会正常返回价格，`trade_lane` 显示为 `OTHER`，不会因为航线缺失而丢弃整条报价；也可以直接传 <code class="inline">trade_lane=OTHER</code> 查询这组报价。</p>
+  </section>
+
+  <section id="discover">
+    <h2>参数发现</h2>
+    <p>不确定库里有哪些航线、港口、船司或柜型时，先读取 <code class="inline">/rates/facets</code>。它只返回当前已发布运价中实际存在的值及数量，不是主数据全表。</p>
+    <pre>GET /api/partner/v1/rates/facets?dimension=origin&amp;query=rot&amp;limit=20
+GET /api/partner/v1/rates/suggest?dimension=carrier&amp;query=ms&amp;limit=20</pre>
+    <table><thead><tr><th>参数</th><th>说明</th><th>示例</th></tr></thead><tbody>
+      <tr><td><code>dimension</code></td><td>要发现的维度：trade_lane、origin、destination、carrier、container_type。facets 省略时返回全部维度；suggest 必填。</td><td><code>origin</code></td></tr>
+      <tr><td><code>query</code></td><td>按候选值做精确、前缀、词首或包含匹配；suggest 必填，最多 64 个字符。</td><td><code>rot</code></td></tr>
+      <tr><td><code>limit</code></td><td>每个维度返回的候选数，1 至 100；facets 默认 50，suggest 默认 20，可用 cursor 翻页。</td><td><code>20</code></td></tr>
+      <tr><td>筛选参数</td><td>两个接口都可叠加运价列表的港口、船司、柜型、航线、有效期、关键词等筛选，只统计筛选后的可见运价。</td><td><code>trade_lane=EUROPE%20BASE%20PORTS</code></td></tr>
+    </tbody></table>
+    <pre>{
+  "ok": true,
+  "data": {
+    "dimensions": {
+      "destination": {
+        "items": [{"value": "Rotterdam", "count": 73, "kind": "port"}],
+        "total": 1,
+        "limit": 20,
+        "next_cursor": null
+      }
+    },
+    "visible_rates": 19482
+  }
+}</pre>
+    <p class="ok">把返回的 <code class="inline">value</code> 原样用于运价列表查询。例如返回 <code class="inline">Rotterdam</code> 后再传 <code class="inline">destination=Rotterdam</code>，不要让接口替用户猜近似港口。</p>
+  </section>
+
+  <section id="response">
+    <h2>返回示例</h2>
+    <pre>{
+  "ok": true,
+  "data": {
+    "items": [
+      {
+        "rate_id": "frt_xxx",
+        "trade_lane": "SOUTHEAST ASIA",
+        "origin": "Shanghai",
+        "destination": "Laem Chabang",
+        "carrier": "SITC",
+        "container_type": "20GP",
+        "price": 660,
+        "currency": "USD",
+        "valid_from": "2026-11-05",
+        "valid_to": "2026-11-15",
+        "etd": "2026-11-15",
+        "transit_days": null,
+        "lifecycle_status": "active",
+        "verification_status": "published",
+        "updated_at": "2026-11-05 15:00:34"
+      }
+    ],
+    "total": 1,
+    "next_cursor": null,
+    "limit": 20,
+    "generated_at": "2026-11-06 09:00:00"
+  }
+}</pre>
+    <h3>生命周期状态</h3>
+    <p><code class="inline">active</code> 当前有效；<code class="inline">expired</code> 已过期；<code class="inline">superseded</code> 已被新版本替代。</p>
+  </section>
+
+  <section id="errors">
+    <h2>错误处理</h2>
+    <table><thead><tr><th>HTTP 状态</th><th>错误代码</th><th>处理建议</th></tr></thead><tbody>
+      <tr><td>400</td><td><code>invalid_request</code></td><td>检查参数格式、日期、英文港口和航线标识。</td></tr>
+      <tr><td>401</td><td><code>unauthenticated</code></td><td>检查 Authorization 请求头；密钥可能已撤销。</td></tr>
+      <tr><td>404</td><td><code>not_found</code></td><td>运价不存在或已无法对外返回。</td></tr>
+      <tr><td>500</td><td><code>unavailable</code></td><td>服务异常，稍后重试并联系管理员。</td></tr>
+    </tbody></table>
+  </section>
+</main>
+<script>
+  (() => {
+    const publicOrigin = ['127.0.0.1','localhost','::1'].includes(location.hostname)
+      ? 'https://rates.47.96.159.26.sslip.io'
+      : location.origin;
+    const base = publicOrigin + '/api/partner/v1';
+    const sample = `curl -H "Authorization: Bearer <客户端密钥>" \\\n  "${base}/rates?trade_lane=SOUTHEAST%20ASIA&limit=20"`;
+    document.getElementById('api-base-url').textContent = base;
+    document.getElementById('quick-curl').textContent = sample;
+    fetch(`${base}/openapi.json`, {cache: 'no-store'})
+      .then(response => response.json())
+      .then(payload => {
+        const parameters = payload?.data?.spec?.paths?.['/rates']?.get?.parameters || [];
+        const released = parameters.some(parameter => parameter.name === 'valid_since')
+          && parameters.some(parameter => parameter.name === 'keyword')
+          && Boolean(payload?.data?.spec?.paths?.['/rates/facets']);
+        document.getElementById('pending-release-note').hidden = released;
+      })
+      .catch(error => {
+        console.warn('无法读取当前接口版本，保留发布提示', error);
+        document.getElementById('pending-release-note').hidden = false;
+      });
+    document.getElementById('copy-quick-curl').addEventListener('click', async event => {
+      try {
+        await navigator.clipboard.writeText(sample);
+        event.currentTarget.textContent = '已复制';
+      } catch (_) {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById('quick-curl'));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        event.currentTarget.textContent = '请手动复制';
+      }
+    });
+  })();
+</script>
+</body>
+</html>

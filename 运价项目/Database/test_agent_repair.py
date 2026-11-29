@@ -3,7 +3,8 @@ from pathlib import Path
 from unittest.mock import patch
 import manualdb
 from core.contracts import AGENT_MASTER_ENSURE_ROUTE,AGENT_PENDING_REPAIR_ROUTE
-from services.agent_repair import payload_signature
+from core.company_rates_contracts import COMPANY_RATE_DDL
+from services.agent_repair import payload_signature,pending_request
 from transport.access_rules import authorize
 from test_port_routes import seed,quote,POL,PORT_A,LANE_A,CARRIER
 
@@ -12,6 +13,13 @@ EVIDENCE=[{'kind':'group_spec','reference':'fixture/规范.md#缩写表','reason
 OFFICIAL=[{'kind':'official_source','reference':'https://official.example/ports/fixture','reason':'isolated official-source contract fixture'}]
 
 class SpaceEvidenceGateTests(unittest.TestCase):
+    def test_pending_repair_can_correct_space_quantity_from_source_evidence(self):
+        pid,fields=pending_request({'id':1,'expected_signature':'a'*64,
+                                    'fields':{'箱量':'6','箱型箱量':'6*40HQ'},
+                                    'evidence':EVIDENCE})
+        self.assertEqual(pid,1)
+        self.assertEqual(fields,{'箱量':'6','箱型箱量':'6*40HQ'})
+
     def test_message_terms_do_not_cross_carrier_destination_or_sailing(self):
         original = {'消息ID':'terms', '船司':'CMA', '目的港':'Piraeus', '柜型':'20GP', '目免':14}
         same = dict(original, 柜型='40HQ/HC', 目免='')
@@ -42,6 +50,8 @@ class SpaceEvidenceGateTests(unittest.TestCase):
                              {'舱位类型': '售罄'})['ok'])
             self.assertTrue(manualdb.validate_record(None, Master(), 'space',
                             {'舱位类型': '售罄', '航线': '地中海'})['ok'])
+            self.assertTrue(manualdb.validate_record(None, Master(), 'space',
+                            {'舱位类型': '停接', '航线': '地中海'})['ok'])
 
     def test_space_vessel_without_destination_scope_is_blocked(self):
         class Master:
@@ -105,7 +115,7 @@ def verify_agent_repair(case,conn):
     unknown=copy.deepcopy(body);unknown['row']={'alias':'UNKNOWN_ROUTE','kind':'route','target':'Not a real route'}
     with case.assertRaises(ValueError):manualdb.agent_master_ensure(conn,unknown)
     conn.rollback()
-    port={'entity':'port','source_group':GROUP,'message_id':'fixture','row':{'name':'Agent Verified Fixture Port','country':'GE','kind':'pod','routes_list':[LANE_A]},'evidence':OFFICIAL}
+    port={'entity':'port','source_group':GROUP,'message_id':'fixture','row':{'name':'Agent Verified Fixture Terminal','country':'GE','kind':'pod','routes_list':[LANE_A]},'evidence':OFFICIAL}
     case.assertTrue(manualdb.agent_master_ensure(conn,port)['ok'])
     count=conn.execute('SELECT count(*) FROM ports WHERE name=?',(port['row']['name'],)).fetchone()[0]
     case.assertEqual(count,1);case.assertEqual(manualdb.agent_master_ensure(conn,port)['data']['action'],'existing')
@@ -114,6 +124,17 @@ def verify_agent_repair(case,conn):
     conn.rollback()
     no_evidence=copy.deepcopy(port);no_evidence['evidence']=EVIDENCE
     with case.assertRaises(ValueError):manualdb.agent_master_ensure(conn,no_evidence)
+    conn.rollback()
+    manualdb.master_save(conn,'ports',{'name':PORT_A,'country':'GE'})
+    existing=conn.execute('SELECT name,country,kind FROM ports WHERE name=?',(PORT_A,)).fetchone()
+    widen={'entity':'port','source_group':GROUP,'message_id':'fixture','row':{
+        'name':existing['name'],'country':existing['country'],'kind':'both'},'evidence':OFFICIAL}
+    widened=manualdb.agent_master_ensure(conn,widen)
+    case.assertTrue(widened['ok']);case.assertEqual(widened['data']['action'],'widened')
+    case.assertEqual(conn.execute('SELECT country,kind FROM ports WHERE name=?',(PORT_A,)).fetchone()['kind'],'both')
+    case.assertEqual(manualdb.agent_master_ensure(conn,widen)['data']['action'],'existing')
+    narrow=copy.deepcopy(widen);narrow['row']['kind']=existing['kind']
+    with case.assertRaises(ValueError):manualdb.agent_master_ensure(conn,narrow)
     conn.rollback()
     rec=dict(quote(),**{'起运港':'MISSING_ORIGIN','消息ID':'fixture','来源群':GROUP,'船期ETD':'2026-09-29'})
     pid=manualdb.stage_pending(conn,manualdb.get_master(conn),'rates',[rec],auto_suggest=False)[0]
@@ -216,6 +237,87 @@ def verify_source_scoped_pending(case, conn):
 
 
 class AgentRepairTests(unittest.TestCase):
+    def test_company_code_wins_over_duplicate_port_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            conn = manualdb.connect(Path(folder) / 'isolated.db')
+            try:
+                for ddl in COMPANY_RATE_DDL.values():
+                    conn.execute(ddl)
+                seed(conn)
+                conn.executemany(
+                    "INSERT INTO company_ports(business_user_id,company_id,company_code,company_name,"
+                    "company_cn_name,country_code,source,synced_at) VALUES(?,?,?,?,?,?,?,?)",
+                    [(99,1041529,'HOD','HODEIDAH','荷台达','YE','fixture',1),
+                     (99,3730,'YEHOD','HODEIDAH','荷台达','YE','fixture',1)])
+                conn.commit()
+                saved = manualdb.master_save(conn,'ports',{
+                    'name':'Hodeidah','country':'YE','name_cn':'荷台达',
+                    'locode_ref':'YEHOD','kind':'pod'})
+                self.assertEqual(saved['data']['company_mapping']['company_code'],'YEHOD')
+                mapping = conn.execute(
+                    "SELECT company_id,company_code FROM company_mappings "
+                    "WHERE business_user_id=99 AND kind='port' AND local_name='Hodeidah'").fetchone()
+                self.assertEqual(tuple(mapping), (3730,'YEHOD'))
+            finally:
+                conn.close()
+                manualdb.invalidate_master()
+
+    def test_new_port_requires_unique_company_catalog_match(self):
+        with tempfile.TemporaryDirectory() as folder:
+            conn = manualdb.connect(Path(folder) / 'isolated.db')
+            try:
+                for ddl in COMPANY_RATE_DDL.values():
+                    conn.execute(ddl)
+                seed(conn)
+                conn.execute(
+                    "INSERT INTO company_ports(business_user_id,company_id,company_code,company_name,"
+                    "company_cn_name,country_code,source,synced_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (99,1002539,'CNJGY','JIANGYIN,FUJIAN','江阴（福建）','CN','fixture',1))
+                conn.commit()
+                with self.assertRaisesRegex(ValueError,'公司标准港'):
+                    manualdb.master_save(conn,'ports',{
+                        'name':'Unknown Fujian Quay','country':'CN','name_cn':'未知福建港','kind':'pol'})
+                local = manualdb.master_save(conn,'ports',{
+                    'name':'Approved Local Quay','country':'JP','kind':'pod',
+                    '_allow_unmapped_local':True})
+                self.assertEqual(local['data']['company_mapping']['status'],'user_approved_local')
+                saved = manualdb.master_save(conn,'ports',{
+                    'name':'Fuzhou Jiangyin','country':'CN','name_cn':'福州江阴',
+                    'locode_ref':'CNJGY','kind':'pol'})
+                self.assertEqual(saved['data']['company_mapping']['company_code'],'CNJGY')
+                mapping = conn.execute(
+                    "SELECT company_id,company_code,status FROM company_mappings "
+                    "WHERE business_user_id=99 AND kind='port' AND local_name='Fuzhou Jiangyin'").fetchone()
+                self.assertEqual(tuple(mapping), (1002539,'CNJGY','confirmed'))
+            finally:
+                conn.close()
+                manualdb.invalidate_master()
+
+    def test_explicit_company_code_resolves_duplicate_port_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            conn = manualdb.connect(Path(folder) / 'isolated.db')
+            try:
+                for ddl in COMPANY_RATE_DDL.values():
+                    conn.execute(ddl)
+                seed(conn)
+                conn.executemany(
+                    "INSERT INTO company_ports(business_user_id,company_id,company_code,company_name,"
+                    "company_cn_name,country_code,source,synced_at) VALUES(?,?,?,?,?,?,?,?)",
+                    [(99,1037621,'MGA','MANAGUA','马那瓜','NI','fixture',1),
+                     (99,1037622,'NIMGA','MANAGUA','马那瓜湖','NI','fixture',1)])
+                conn.commit()
+                saved = manualdb.master_save(conn,'ports',{
+                    'name':'Managua','country':'NI','name_cn':'马那瓜',
+                    'locode_ref':'MGA','company_code':'MGA','kind':'pod'})
+                self.assertEqual(saved['data']['company_mapping']['company_code'],'MGA')
+                mapping = conn.execute(
+                    "SELECT company_id,company_code FROM company_mappings "
+                    "WHERE business_user_id=99 AND kind='port' AND local_name='Managua'").fetchone()
+                self.assertEqual(tuple(mapping), (1037621,'MGA'))
+            finally:
+                conn.close()
+                manualdb.invalidate_master()
+
     def test_canonical_port_is_not_redirected_by_scoped_alias(self):
         with tempfile.TemporaryDirectory() as folder:
             conn = manualdb.connect(Path(folder) / 'isolated.db')

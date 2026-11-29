@@ -11,10 +11,32 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from freight_flow.transport.runtime_control import DwsAuthManager, RuntimeControl
+from freight_flow.transport.runtime_settings import effective_settings
 from freight_flow.transport.store import Store
 
 
 class RuntimeControlTests(unittest.TestCase):
+    def test_container_environment_overrides_persisted_executables(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "runtime.json"
+            path.write_text(json.dumps({
+                "worker": {"enabled": True, "model": "saved-model", "concurrency": 2},
+                "executables": {"codex_exe": "C:/old/codex.exe", "dws_exe": "C:/old/dws.exe"},
+            }), encoding="utf-8")
+            with patch.dict("os.environ", {
+                "FREIGHT_MODEL": "container-model",
+                "FREIGHT_WORKER_CONCURRENCY": "4",
+                "FREIGHT_CODEX_EXE": "/opt/tools/codex",
+                "FREIGHT_DWS_EXE": "/opt/tools/dws",
+                "FREIGHT_WORKERS_ENABLED": "false",
+            }, clear=False):
+                settings = effective_settings(path)
+        self.assertEqual(settings["model"], "container-model")
+        self.assertEqual(settings["concurrency"], 4)
+        self.assertEqual(settings["codex_exe"], "/opt/tools/codex")
+        self.assertEqual(settings["dws_exe"], "/opt/tools/dws")
+        self.assertFalse(settings["workers_enabled"])
+
     def test_dws_status_uses_fixed_safe_projection(self):
         with tempfile.TemporaryDirectory() as folder:
             manager = DwsAuthManager(Path(folder), "dws")
@@ -93,6 +115,9 @@ class RuntimeControlTests(unittest.TestCase):
                     return enabled
                 def configure_agent(self, model, codex=None):
                     self.configured = (model, codex)
+                def set_concurrency(self, concurrency):
+                    self.concurrency = int(concurrency)
+                    return self.concurrency
             engine = Engine()
             control = RuntimeControl(root, Store(root / "control.sqlite3"), schedule,
                                      model="gpt-6-sol", concurrency=2, engine=engine)
@@ -116,7 +141,8 @@ class RuntimeControlTests(unittest.TestCase):
                 snapshot = control.snapshot()
             self.assertEqual(snapshot["settings"]["worker"]["codex_exe"], "C:/bin/codex.exe")
             self.assertEqual(snapshot["settings"]["worker"]["concurrency"], 3)
-            self.assertEqual(snapshot["settings"]["effective"]["concurrency"], 2)
+            # 并发上限在线生效：保存后有效配置立即跟随新值，不必重启服务。
+            self.assertEqual(snapshot["settings"]["effective"]["concurrency"], 3)
             self.assertEqual(snapshot["settings"]["effective"]["model"], "gpt-6-sol")
             self.assertFalse(snapshot["workers"]["control_enabled"])
             self.assertEqual(len(snapshot["pipeline"]), 15)

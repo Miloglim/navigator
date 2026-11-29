@@ -8,5 +8,10 @@
   "executables": {
     "codex_exe": "C:/Users/YQN/AppData/Local/Programs/Codex/app/resources/codex.exe",
     "dws_exe": "C:/Users/YQN/.local/bin/dws.exe"
+  },
+  "issue_worker": {
+    "enabled": true,
+    "interval_seconds": 120,
+    "invoke_codex": true
   }
 }

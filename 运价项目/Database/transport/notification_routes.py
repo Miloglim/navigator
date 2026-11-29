@@ -1,7 +1,7 @@
 """Route-only adapters for user notifications."""
 from core.contracts import ok
 from core.notification_contracts import (NOTIFICATIONS_ROUTE, NOTIFICATION_COUNT_ROUTE,
-    NOTIFICATION_READ_ROUTE, NOTIFICATION_ACTION_ROUTE)
+    NOTIFICATION_READ_ROUTE, NOTIFICATION_ACTION_ROUTE, NOTIFICATION_PUBLISH_ROUTE)
 
 
 def build_notification_routes(connect, repository, action_handler, now):
@@ -38,4 +38,5 @@ def build_notification_routes(connect, repository, action_handler, now):
     return ({NOTIFICATIONS_ROUTE:lambda q:read(repository.list_notifications, q),
              NOTIFICATION_COUNT_ROUTE:lambda q:read(repository.unread_count, q)},
             {NOTIFICATION_READ_ROUTE:lambda b:write(repository.mark_read, b),
-             NOTIFICATION_ACTION_ROUTE:action})
+             NOTIFICATION_ACTION_ROUTE:action,
+             NOTIFICATION_PUBLISH_ROUTE:lambda b:write(repository.publish_update, b)})

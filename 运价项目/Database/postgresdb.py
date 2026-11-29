@@ -19,7 +19,11 @@ ID_TABLES = frozenset({"pending_records", "rule_candidates"})
 TABLE_INFO = re.compile(r"^PRAGMA\s+table_info\((\w+)\)$", re.IGNORECASE)
 INSERT_TABLE = re.compile(r"^\s*INSERT\s+INTO\s+(\w+)\b", re.IGNORECASE)
 DATE_VALUE = re.compile(r"\bdate\(valid_(from|to)\)", re.IGNORECASE)
-MESSAGE_ID_JSON = re.compile(r"\bjson_extract\(((?:\w+\.)?(?:payload|resolved)),'\$\.(消息ID|来源群|航线|发送人)'\)", re.IGNORECASE)
+MESSAGE_ID_JSON = re.compile(r"\bjson_extract\(((?:\w+\.)?(?:payload|resolved)),'\$\.(消息ID|来源群|航线|发送人|_重复目标)'\)", re.IGNORECASE)
+INTEGER_TEXT_COALESCE = re.compile(
+    r"COALESCE\(\s*((?:\w+\.)?(?:box_qty|price_usd|dead_freight|free_days|transit_days))\s*,\s*''\s*\)",
+    re.IGNORECASE,
+)
 
 
 class CompatRow(dict):
@@ -69,6 +73,14 @@ def _placeholders(statement: str) -> str:
     return "".join(out)
 
 
+def _integer_text_coalesce(statement: str) -> str:
+    """Keep SQLite-style empty defaults from forcing PostgreSQL integer casts."""
+    return INTEGER_TEXT_COALESCE.sub(
+        lambda match: f"COALESCE(CAST({match.group(1)} AS TEXT),'')",
+        statement,
+    )
+
+
 class CompatCursor:
     def __init__(self, cursor: Any, lastrowid: int | None = None):
         self._cursor = cursor
@@ -93,26 +105,48 @@ class Connection:
 
     def ensure_identity_schema(self) -> None:
         """Startup-only upgrade. Request connections must never acquire DDL locks."""
-        from core.notice_contracts import NOTICE_DDL
+        from core.notice_contracts import NOTICE_DDL, NOTICE_READ_DDL
         from core.notification_contracts import NOTIFICATION_DDL, NOTIFICATION_TABLE
         from core.growth_contracts import GROWTH_DDL, GROWTH_TABLE, GROWTH_SYNC_DDL, GROWTH_SYNC_TABLE
         from core.activity_contracts import (ACTIVITY_DDL, ACTIVITY_INDEX_COLUMNS, ACTIVITY_TABLE,
-                                             QUOTE_USAGE_DDL, QUOTE_USAGE_INDEX_COLUMNS, QUOTE_USAGE_TABLE)
+                                             QUOTE_USAGE_DDL, QUOTE_USAGE_INDEX_COLUMNS, QUOTE_USAGE_TABLE,
+                                             INTERACTION_DDL, INTERACTION_INDEX_COLUMNS, INTERACTION_TABLE)
         from core.api_monitor_contracts import API_EVENT_DDL, API_EVENT_INDEX_COLUMNS, API_EVENT_TABLE
         from core.message_board_contracts import MESSAGE_BOARD_DDL, MESSAGE_BOARD_TABLE
         from core.prospector_contracts import DDL as PROSPECTOR_DDL
-        from core.company_rates_contracts import COMPANY_RATE_DDL
+        from core.company_rates_contracts import COMPANY_RATE_DDL, COMPANY_PORT_INDEX_DDL
+        from core.route_update_contracts import ROUTE_UPDATE_DDL, ROUTE_UPDATE_INDEXES
+        from core.partner_api_contracts import PARTNER_API_DDL, PARTNER_API_INDEXES
         for statement in PROSPECTOR_DDL.values():
             self._conn.execute(statement)
         for statement in COMPANY_RATE_DDL.values():
             self._conn.execute(statement)
+        for statement in COMPANY_PORT_INDEX_DDL:
+            self._conn.execute(statement)
+        for statement in ROUTE_UPDATE_DDL.values():
+            self._conn.execute(statement)
+        for statement in ROUTE_UPDATE_INDEXES:
+            self._conn.execute(statement)
+        for statement in PARTNER_API_DDL.values():
+            self._conn.execute(statement)
+        for statement in PARTNER_API_INDEXES:
+            self._conn.execute(statement)
+        for column, definition in (
+                ("query_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("result_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("quality_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("result_preview_json", "TEXT NOT NULL DEFAULT '[]'")):
+            self._conn.execute(
+                f"ALTER TABLE partner_api_request_events ADD COLUMN IF NOT EXISTS {column} {definition}")
+        self._conn.execute("ALTER TABLE company_rate_tasks ADD COLUMN IF NOT EXISTS activity_query_id TEXT NOT NULL DEFAULT ''")
         # Company business-user identifiers can exceed signed 32-bit integers.
         for column in ('business_user_id', 'company_id'):
             self._conn.execute(f'ALTER TABLE company_mappings ALTER COLUMN {column} TYPE BIGINT')
-        for column in ("user_id", "kind", "query_signature", "created_at"):
+        for column in ("user_id", "activity_query_id", "kind", "query_signature", "created_at"):
             self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_company_rate_tasks_{column} ON company_rate_tasks({column})")
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_company_rate_results_expires_at ON company_rate_results(expires_at)")
         self._conn.execute(NOTICE_DDL)
+        self._conn.execute(NOTICE_READ_DDL)
         self._conn.execute('ALTER TABLE announcements ADD COLUMN IF NOT EXISTS expires_on TEXT')
         from core.notice_contracts import NOTICE_SCOPE_COLUMNS
         for column in NOTICE_SCOPE_COLUMNS:
@@ -131,19 +165,44 @@ class Connection:
         self._conn.execute(QUOTE_USAGE_DDL)
         for column in QUOTE_USAGE_INDEX_COLUMNS:
             self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{QUOTE_USAGE_TABLE}_{column} ON {QUOTE_USAGE_TABLE}({column})")
+        self._conn.execute(INTERACTION_DDL)
+        self._conn.execute("ALTER TABLE user_interaction_events DROP CONSTRAINT IF EXISTS user_interaction_events_event_type_check")
+        self._conn.execute("ALTER TABLE user_interaction_events ADD CONSTRAINT user_interaction_events_event_type_check CHECK (event_type IN ('ui_click','field_change','page_view'))")
+        for column in INTERACTION_INDEX_COLUMNS:
+            self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{INTERACTION_TABLE}_{column} ON {INTERACTION_TABLE}({column})")
         self._conn.execute(API_EVENT_DDL)
         for column in API_EVENT_INDEX_COLUMNS:
             self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{API_EVENT_TABLE}_{column} ON {API_EVENT_TABLE}({column})")
         from core.contracts import SOURCE_MESSAGE_ID_PREFIX
         message_id_text = "TRIM(CAST((payload::jsonb)->>'消息ID' AS TEXT))"
+        repeat_target_text = "TRIM(CAST((payload::jsonb)->>'_重复目标' AS TEXT))"
         prefix_length = len(SOURCE_MESSAGE_ID_PREFIX)
         source_key_sql = (
             f"COALESCE(NULLIF(RTRIM(CASE WHEN SUBSTR({message_id_text},1,{prefix_length})='{SOURCE_MESSAGE_ID_PREFIX}' "
             f"THEN SUBSTR({message_id_text},{prefix_length + 1}) ELSE {message_id_text} END,'='),''),'row-'||id::text)"
         )
         self._conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_pending_records_bulk_source_all ON pending_records (({source_key_sql}))")
+        self._conn.execute(
             f"CREATE INDEX IF NOT EXISTS idx_pending_records_bulk_source ON pending_records (({source_key_sql})) "
             "WHERE review_status='awaiting'")
+        message_norm_sql = (
+            f"LOWER(RTRIM(CASE WHEN SUBSTR({message_id_text},1,{prefix_length})='{SOURCE_MESSAGE_ID_PREFIX}' "
+            f"THEN SUBSTR({message_id_text},{prefix_length + 1}) ELSE {message_id_text} END,'='))"
+        )
+        repeat_norm_sql = (
+            f"LOWER(RTRIM(CASE WHEN SUBSTR({repeat_target_text},1,{prefix_length})='{SOURCE_MESSAGE_ID_PREFIX}' "
+            f"THEN SUBSTR({repeat_target_text},{prefix_length + 1}) ELSE {repeat_target_text} END,'='))"
+        )
+        self._conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_pending_records_message_norm_all "
+            f"ON pending_records (({message_norm_sql}))")
+        self._conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_pending_records_message_norm "
+            f"ON pending_records (({message_norm_sql})) WHERE review_status='awaiting'")
+        self._conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_pending_records_repeat_norm_all "
+            f"ON pending_records (({repeat_norm_sql}))")
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_pending_records_bulk_gate "
             "ON pending_records(review_status,kind,check_status,id) WHERE review_status='awaiting'")
@@ -161,8 +220,13 @@ class Connection:
             "ALTER TABLE carriers ADD COLUMN IF NOT EXISTS website_url TEXT",
             "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS service_name TEXT",
             "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS destination_terminal TEXT",
+            "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS container_variant TEXT",
+            "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS transport_mode TEXT",
+            "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS price_category TEXT",
             "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'USD'",
             "UPDATE freight_items SET currency='USD' WHERE currency IS NULL OR BTRIM(currency)=''",
+            "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS dead_freight_currency TEXT NOT NULL DEFAULT 'USD'",
+            "UPDATE freight_items SET dead_freight_currency='USD' WHERE dead_freight_currency IS NULL OR BTRIM(dead_freight_currency)=''",
             "ALTER TABLE freight_items ADD COLUMN IF NOT EXISTS entry_id TEXT",
             "UPDATE freight_items SET entry_id='frt_' || substr(md5('freight:' || id::text),1,32) WHERE entry_id IS NULL OR entry_id=''",
             "ALTER TABLE freight_items ALTER COLUMN entry_id SET NOT NULL",
@@ -201,6 +265,7 @@ class Connection:
         query = DATE_VALUE.sub(lambda m: f"CAST(NULLIF(valid_{m.group(1)}, '') AS date)", query)
         query = query.replace("date(?)", "CAST(? AS date)")
         query = MESSAGE_ID_JSON.sub(lambda m: f"(CAST({m.group(1)} AS jsonb)->>'{m.group(2)}')", query)
+        query = _integer_text_coalesce(query)
         query = _placeholders(query)
         inserted = INSERT_TABLE.match(query)
         return_id = bool(inserted and inserted.group(1).lower() in ID_TABLES and

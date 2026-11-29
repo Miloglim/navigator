@@ -2,7 +2,7 @@
 """人工维护台账（局域网版）数据层：完全自包含的 SQLite 库 + 主数据归一 + 录入与留痕。
 
 本文件不 import 任何其它看板的代码，库也是独立的 freight_manual.db。
-业务口径：港口/船司/航线走主数据归一（规范名为英文官方港名），柜型四档写入即收敛，
+业务口径：港口/船司/航线走主数据归一（规范名为英文官方港名），柜型五档写入即收敛，
 价格类必须纯整数，人工录入的时间由服务端盖（客户端传什么都不认），
 内容指纹幂等、改价改期走留痕（追加新行 + 旧行标已被覆盖 + 现算变动摘要），
 目的港/起运港支持用户自维护的「港群」（库里存群名，查询时双向展开到成员港）。
@@ -22,8 +22,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
-from core.contracts import (SALES_VALID_SINCE_PARAM, SALES_SEARCH_QUERY_PARAM, SALES_GLOBAL_QUERY_PARAM, SALES_PORT_FILTER_MAX,
+from core.contracts import (SALES_VALID_SINCE_PARAM, SALES_ETD_SINCE_PARAM, SALES_INCLUDE_EXPIRED_PARAM, SALES_EXPIRED_LOOKBACK_DAYS,
+                            SALES_SEARCH_QUERY_PARAM, SALES_GLOBAL_QUERY_PARAM, SALES_PORT_FILTER_MAX,
+                            SALES_PREVIEW_PARAM, SALES_PREVIEW_SCAN_BATCH,
+                            SALES_GROUP_HISTORY_LIMIT, SALES_SORT_PARAM, SALES_SORT_DIRECTION_PARAM,
                             PORT_ROUTES_FIELD,
                             PORT_ROUTES_COMPACT_FIELD, PORT_ROUTES_TABLE, OPS_MESSAGE_ID_PARAM, OPS_ID_QUERY_PARAM, SOURCE_MESSAGE_ID_PREFIX)
 from core.contracts import (PENDING_SOURCE_MAX_GROUPS, PendingSourceListResult,
@@ -32,26 +36,33 @@ from core.contracts import (PENDING_SOURCE_MAX_GROUPS, PendingSourceListResult,
 from core.contracts import ACCOUNT_ROLES, ADMIN_ROLES, ROLE_SUPERADMIN, ROLE_OPERATOR
 from services.port_routes import route_tokens, unique_common_route
 from services.identity_query import normalize_identity_query
-from services.sales_sort import sales_order_sql, sort_sales_groups, parse_sales_sort
+from services.sales_sort import (PRICE_CABINETS, sales_order_sql, sort_sales_groups,
+                                 parse_sales_sort)
+from services.sales_port_matches import annotate_matched_ports
 from services.container_features import container_filter_clause, has_45_high_cube
-from core.contracts import SALES_45_HIGH_CUBE_ALIASES
+from services.master_resolution import member_list
+from services.port_names import canonical_port_name
+from services.validity import validation_errors as validity_errors
+from core.contracts import SALES_45_HIGH_CUBE_ALIASES, SALES_45_HIGH_CUBE_FIELDS
 from core.publisher_contracts import PUBLISHER_DDL, PUBLISHER_TABLES, SOURCE_FIELDS
 from ops.publisher_identity import resolve as resolve_publisher, ensure_schema as ensure_publisher_schema, create_publisher, annotate as annotate_publishers, canonical as canonical_publisher
-from core.notice_contracts import NOTICE_DDL, NOTICE_SCOPE_COLUMNS
+from core.notice_contracts import NOTICE_DDL, NOTICE_READ_DDL, NOTICE_READ_TABLE, NOTICE_SCOPE_COLUMNS
 from core.notification_contracts import NOTIFICATION_DDL, NOTIFICATION_TABLE
 from services.notices import notice_form
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB = HERE / "freight_manual.db"
+AUDIT_SENDER_CARRIER_SCAN_LIMIT = 5000
+AUDIT_SENDER_CARRIER_TOP_N = 8
 
 # ---------------- 字段映射与表定义 ----------------
 
 RATES_MAP: Dict[str, str] = {
     **QUOTE_VARIANT_FIELDS, **SOURCE_FIELDS,
-    "起运港": "pol", "目的港": "pod", "航线": "route", "船司": "carrier",
+    "起运港": "pol", "目的港": "pod", "航线": "route", "运输方式": "transport_mode", "船司": "carrier",
     "柜型": "container_type", "海运费USD": "price_usd", "币种": "currency", "有效期船期": "validity_raw",
-    "船名航次": "vessel_voyage",
-    "目免": "free_days", "亏舱费": "dead_freight", "备注": "remark",
+    "船名航次": "vessel_voyage", "船期截关": "cutoff_raw",
+    "目免": "free_days", "亏舱费": "dead_freight", "亏舱费币种": "dead_freight_currency", "备注": "remark",
     "来源群": "source_group", "发送人": "sender", "消息时间": "message_time",
     "消息原文": "message_text", "运价图片": "image_url", "有效期起": "valid_from",
     "有效期止": "valid_to", "船期ETD": "etd", "被覆盖消息时间": "overridden_time",
@@ -60,17 +71,18 @@ RATES_MAP: Dict[str, str] = {
 }
 SPACE_MAP: Dict[str, str] = {
     **QUOTE_VARIANT_FIELDS, **SOURCE_FIELDS,
-    "起运港": "pol", "目的港": "pod", "航线": "route", "船司": "carrier",
+    "起运港": "pol", "目的港": "pod", "航线": "route", "运输方式": "transport_mode", "船司": "carrier",
     "船名航次": "vessel_voyage", "船期截关": "cutoff_raw", "船期ETD": "etd",
     "箱型箱量": "box_desc", "柜型": "container_type", "箱量": "box_qty",
-    "舱位类型": "space_type", "价格USD": "price_usd", "亏舱费": "dead_freight", "备注": "remark",
+    "舱位类型": "space_type", "价格USD": "price_usd", "亏舱费": "dead_freight", "亏舱费币种": "dead_freight_currency", "备注": "remark",
     "来源群": "source_group", "发送人": "sender", "消息时间": "message_time",
     "消息原文": "message_text", "舱位图": "image_url", "记录状态": "status", "消息ID": "mid",
     "图片名": "image_file", "T/T航程": "transit_days",
     "有效期船期": "validity_raw", "有效期起": "valid_from", "有效期止": "valid_to",
 }
 # 状态类与图片不参与内容指纹：状态会被就地改写，图片引用每次导入都可能变
-KEY_EXCLUDE = set(SOURCE_FIELDS.values()) | {"image_url", "image_file", "status", "overridden_time", "synced_at", "ai_flag", "currency"}
+KEY_EXCLUDE = set(SOURCE_FIELDS.values()) | {"image_url", "image_file", "status", "overridden_time", "synced_at",
+                                            "ai_flag", "currency", "dead_freight_currency"}
 UPDATE_BLOCKED = set(SOURCE_FIELDS.values()) | {"image_url", "image_file", "synced_at"}
 INT_COLS: Dict[str, Dict[str, str]] = {
     "rates": {"price_usd": "海运费USD", "dead_freight": "亏舱费",
@@ -84,17 +96,18 @@ DEFAULT_STATUS = {"rates": "当前生效", "space": "当前有效"}
 # 一条转发原文常一次拆出多柜型/多ETD/多船，若拿“原文”当身份，同港不同柜型会互相误判成更新而彼此覆盖→
 # 出现假“已被覆盖/无有效价”。故身份只认产品字段；完全重复仍由 content_key 指纹幂等。
 IDENTITY_COLS: Dict[str, List[str]] = {
-    "rates": ["carrier", "pol", "pod", "container_type", "vessel_voyage", "etd", *QUOTE_VARIANT_FIELDS.values()],
-    "space": ["carrier", "pol", "pod", "container_type", "vessel_voyage", "etd", *QUOTE_VARIANT_FIELDS.values()],
+    "rates": ["carrier", "pol", "pod", "route", "container_type", "vessel_voyage", "etd", "transit_days", *QUOTE_VARIANT_FIELDS.values()],
+    "space": ["carrier", "pol", "pod", "route", "container_type", "vessel_voyage", "space_type", "etd",
+              "box_qty", "box_desc", "transit_days", *QUOTE_VARIANT_FIELDS.values()],
 }
 COVERED = "已被覆盖"
-FILTERS = {OPS_MESSAGE_ID_PARAM: "mid", "entry_id": "entry_id", "pol": "pol", "pod": "pod", "route": "route", "carrier": "carrier",
+FILTERS = {OPS_MESSAGE_ID_PARAM: "mid", "entry_id": "entry_id", "pol": "pol", "pod": "pod", "route": "route", "carrier": "carrier", "sender": "sender",
            "ctype": "container_type", "group": "source_group", "status": "status",
            "stype": "space_type", "origin": "origin",
            **{col: col for col in QUOTE_VARIANT_FIELDS.values()}}
 GROUP_FIELDS = ("entry_id", "publisher_id", "publisher_bound", "carrier", "route", "pol", "pod", "etd", "message_time", "sender", "source_group", "currency",
                 "validity_raw", "valid_from", "valid_to", "status", "remark", "message_text",
-                "image_url", "image_file", "free_days", "dead_freight", "transit_days", "synced_at",
+                "image_url", "image_file", "box_desc", "free_days", "dead_freight", "dead_freight_currency", "transit_days", "synced_at",
                 "content_key", "supersedes", "ai_flag", "service_name", "destination_terminal", *QUOTE_VARIANT_FIELDS.values())
 
 # 标准化闸门：核心字段只能落在主数据预设值上（起运港/目的港/船司/航线），杜绝脏值污染。
@@ -127,14 +140,15 @@ DDL: Dict[str, str] = {
     "freight_items": """CREATE TABLE IF NOT EXISTS freight_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id TEXT NOT NULL UNIQUE, content_key TEXT NOT NULL UNIQUE,
         record_type TEXT NOT NULL DEFAULT 'unclassified',
-        pol TEXT, pod TEXT, route TEXT, carrier TEXT, container_type TEXT, price_usd INTEGER, currency TEXT NOT NULL DEFAULT 'USD',
+        pol TEXT, pod TEXT, route TEXT, transport_mode TEXT, carrier TEXT, container_type TEXT, price_usd INTEGER, currency TEXT NOT NULL DEFAULT 'USD',
         vessel_voyage TEXT, cutoff_raw TEXT, box_desc TEXT, box_qty INTEGER, space_type TEXT,
         validity_raw TEXT, valid_from TEXT, valid_to TEXT, etd TEXT, free_days INTEGER,
-        dead_freight INTEGER, transit_days INTEGER, remark TEXT, source_group TEXT, sender TEXT, publisher_id TEXT,
+        dead_freight INTEGER, dead_freight_currency TEXT NOT NULL DEFAULT 'USD', transit_days INTEGER, remark TEXT, source_group TEXT, sender TEXT, publisher_id TEXT,
         source_group_id TEXT, source_sender_id TEXT, source_sender_open_id TEXT,
         message_time TEXT, message_text TEXT, image_url TEXT, status TEXT, overridden_time TEXT,
         synced_at TEXT, mid TEXT, image_file TEXT, supersedes TEXT,
         origin TEXT NOT NULL DEFAULT 'manual', ai_flag TEXT, service_name TEXT, destination_terminal TEXT,
+        container_variant TEXT, price_category TEXT,
         CHECK (record_type IN ('rates','space','unclassified')),
         CHECK (price_usd IS NULL OR (typeof(price_usd) = 'integer' AND price_usd >= 0)),
         CHECK (free_days IS NULL OR (typeof(free_days) = 'integer' AND free_days >= 0)),
@@ -279,6 +293,7 @@ DDL: Dict[str, str] = {
         CHECK (status IN ('active','retired')))""",
 }
 DDL['announcements'] = NOTICE_DDL
+DDL[NOTICE_READ_TABLE] = NOTICE_READ_DDL
 DDL[NOTIFICATION_TABLE] = NOTIFICATION_DDL
 from core.admin_contracts import ADMIN_DDL, ADMIN_TABLES
 DDL.update(ADMIN_DDL)
@@ -290,17 +305,27 @@ from core.growth_contracts import (GROWTH_DDL, GROWTH_TABLE, GROWTH_SYNC_DDL,
 DDL[GROWTH_TABLE] = GROWTH_DDL
 DDL[GROWTH_SYNC_TABLE] = GROWTH_SYNC_DDL
 from core.activity_contracts import (ACTIVITY_DDL, ACTIVITY_INDEX_COLUMNS, ACTIVITY_TABLE,
-                                     QUOTE_USAGE_DDL, QUOTE_USAGE_INDEX_COLUMNS, QUOTE_USAGE_TABLE)
+                                     QUOTE_USAGE_DDL, QUOTE_USAGE_INDEX_COLUMNS, QUOTE_USAGE_TABLE,
+                                     INTERACTION_DDL, INTERACTION_INDEX_COLUMNS, INTERACTION_TABLE)
 DDL[ACTIVITY_TABLE] = ACTIVITY_DDL
 DDL[QUOTE_USAGE_TABLE] = QUOTE_USAGE_DDL
+DDL[INTERACTION_TABLE] = INTERACTION_DDL
 from core.api_monitor_contracts import API_EVENT_DDL, API_EVENT_INDEX_COLUMNS, API_EVENT_TABLE
 DDL[API_EVENT_TABLE] = API_EVENT_DDL
 from core.message_board_contracts import MESSAGE_BOARD_DDL, MESSAGE_BOARD_TABLE
 DDL[MESSAGE_BOARD_TABLE] = MESSAGE_BOARD_DDL
 from ops.item_feedback import SQLITE_DDL as ITEM_FEEDBACK_DDL, ACTIVE_INDEX as ITEM_FEEDBACK_ACTIVE_INDEX, ENTRY_INDEX as ITEM_FEEDBACK_ENTRY_INDEX
+from core.quote_suggestion_contracts import QUOTE_SUGGESTION_DDL, QUOTE_SUGGESTION_TABLE
+from core.feedback_contracts import FEEDBACK_TABLE
 DDL["item_feedback"] = ITEM_FEEDBACK_DDL
+DDL[QUOTE_SUGGESTION_TABLE] = QUOTE_SUGGESTION_DDL
 from core.company_rates_contracts import COMPANY_RATE_DDL
 DDL.update(COMPANY_RATE_DDL)
+from core.route_update_contracts import ROUTE_UPDATE_DDL
+DDL.update(ROUTE_UPDATE_DDL)
+from core.partner_api_contracts import (PARTNER_API_DDL, PARTNER_API_PRIVATE_TABLES,
+                                        PARTNER_TRADE_LANES)
+DDL.update(PARTNER_API_DDL)
 
 INDEX_PLAN = {
     API_EVENT_TABLE: list(API_EVENT_INDEX_COLUMNS),
@@ -316,6 +341,9 @@ INDEX_PLAN = {
     "company_rate_tasks": ["user_id", "kind", "query_signature", "created_at"],
     "company_rate_results": ["expires_at"],
     MESSAGE_BOARD_TABLE: ["created_at", "user_id"],
+    "sales_route_watches": ["user_id"],
+    "partner_api_keys": ["user_id", "secret_hash"],
+    "partner_api_request_events": ["created_at", "user_id", "credential_id"],
 }
 MASTER_TABLES: Dict[str, Dict[str, str]] = {
     "ports": {"table": "ports", "pk": "name"},
@@ -324,6 +352,7 @@ MASTER_TABLES: Dict[str, Dict[str, str]] = {
     "senders": {"table": "senders", "pk": "name"},
     "port_groups": {"table": "port_groups", "pk": "name"},
 }
+GENERIC_PORT_CANONICAL_RE = re.compile(r"\bport\s*$", re.IGNORECASE)
 MASTER_COLS: Dict[str, List[str]] = {
     "ports": ["name", "country", "city", "city_pinyin", "name_en", "name_cn", "aliases",
               "kind", "route", "source", "locode_ref", "active", "note"],
@@ -391,6 +420,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
     for ddl in DDL.values():
         conn.execute(ddl)
     _migrate(conn)
+    partner_event_columns = {row[1] for row in conn.execute(
+        "PRAGMA table_info(partner_api_request_events)").fetchall()}
+    for column, definition in (
+            ("query_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("result_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("quality_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("result_preview_json", "TEXT NOT NULL DEFAULT '[]'")):
+        if column not in partner_event_columns:
+            conn.execute(f"ALTER TABLE partner_api_request_events ADD COLUMN {column} {definition}")
     ensure_account_schema(conn, commit=False)
     if new_port_routes:
         try:
@@ -473,6 +511,11 @@ def backup_to(db_path: str | Path = DEFAULT_DB, dst: str | Path | None = None) -
 
 def _migrate(conn: sqlite3.Connection) -> None:
     """统一表迁移。测试阶段按用户授权清空旧业务数据，主数据与审核配置保留。"""
+    company_task_columns = {r[1] for r in conn.execute('PRAGMA table_info(company_rate_tasks)')}
+    if 'activity_query_id' not in company_task_columns:
+        conn.execute("ALTER TABLE company_rate_tasks ADD COLUMN activity_query_id TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_company_rate_tasks_activity_query_id "
+                 "ON company_rate_tasks(activity_query_id)")
     legacy = {r[0]: r[1] for r in conn.execute(
         "SELECT name,type FROM sqlite_master WHERE name IN ('freight_rates','space_records')")}
     reset_test_data = any(typ == "table" for typ in legacy.values())
@@ -506,6 +549,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "currency" not in fcols:
         conn.execute("ALTER TABLE freight_items ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'")
     conn.execute("UPDATE freight_items SET currency='USD' WHERE currency IS NULL OR TRIM(currency)=''")
+    if "dead_freight_currency" not in fcols:
+        conn.execute("ALTER TABLE freight_items ADD COLUMN dead_freight_currency TEXT NOT NULL DEFAULT 'USD'")
+    conn.execute("UPDATE freight_items SET dead_freight_currency='USD' WHERE dead_freight_currency IS NULL OR TRIM(dead_freight_currency)=''")
     for column in QUOTE_VARIANT_FIELDS.values():
         if column not in fcols:
             conn.execute(f"ALTER TABLE freight_items ADD COLUMN {column} TEXT")
@@ -700,27 +746,51 @@ LOCODE_LIST = re.compile(r"[A-Z]{2}[A-Z0-9]{3}(?:\s*[,，]\s*[A-Z]{2}[A-Z0-9]{3}
 
 # ---- 多值展开 / 脏值硬闸 / 主数据兜底（三条入口共用，见 expand_cn 与 resolve_core）----
 CARRIER_SEP = re.compile(r"[/、,，;；]+")          # 联盟/共舱写法 ONE/HPL/MSC/HMM；逗号在船司列不作港国分隔用
+
+
+def _split_composite_route(raw: str, routes) -> List[str]:
+    """把「巴拿马加勒比」这类已停用的复合航线名拆成启用的多值航线。
+
+    只在整串命中不到启用航线时兜底，且必须完整消费整串，避免把普通未知名
+    误拆成两条航线。返回空列表表示不可拆。
+    """
+    raw = str(raw or "").strip()
+    names = sorted({str(r["name"]) for r in routes if r.get("name")}, key=len, reverse=True)
+    out: List[str] = []
+    cursor = 0
+    while cursor < len(raw):
+        for name in names:
+            if raw.startswith(name, cursor):
+                out.append(name)
+                cursor += len(name)
+                break
+        else:
+            return []
+    return out if len(out) > 1 else []
 PRICE_MULTI = re.compile(r"[/、,，;；\s]+")
-CTYPE_ENUM = ("20GP", "40HQ/HC", "40NOR", "45HQ/HC")
-# 舱位类型十一档（2026-09-11 由八档扩）：空班=整班取消、跳港=船开但不挂这港、首航=新航线首班。
+CTYPE_ENUM = ("20GP", "40HQ/HC", "40GP", "40NOR", "45HQ/HC")
+# 舱位类型十二档：空班=整班取消、跳港=船开但不挂这港、首航=新航线首班；停接=暂停接载。
 # 这三类过去被就近塞进「撤载改期」（本意是甩柜/退舱改期），语义不同且销售端查不到，故单独立档
 SPACE_TYPE_ENUM = ("现舱", "加班船", "放舱开放", "售罄", "舱位紧张", "截关截单",
-                   "撤载改期", "箱子动态", "空班", "跳港", "首航")
+                   "撤载改期", "箱子动态", "空班", "跳港", "首航", "停接")
 # "40HQ/HC" 本身含斜杠，柜型多值不能裸拆 → 先贪婪匹配已知写法
 _CTYPE_FORM = re.compile(r"45HQ/HC|45HQ|45HC|40HQ/HC|40NOR/HC|40N/HC|40HQ-HC|20GP|40GP|40DC|40DV|40HQ|40HC|40NOR|40N|20|40", re.I)
-CTYPE_FORMS = ("20GP", "20", "40HQ/HC", "40HQ", "40HC", "40HQ-HC",
-               "40GP", "40DC", "40DV", "40NOR", "40N", "40NOR/HC", "40N/HC", "45HQ/HC", "45HQ", "45HC")
+CTYPE_FORMS = ("20GP", "20", "40HQ/HC", "40HQ", "40HC", "40HQ-HC", "40GP", "40DC", "40DV",
+               "40NOR", "40N", "40NOR/HC", "40N/HC", "45HQ/HC", "45HQ", "45HC")
+FORTY_GP_VARIANTS = frozenset({"40GP", "40DC", "40DV"})
 MAX_EXPAND = 60                                    # 单条消息展开上限：多维笛卡尔积炸行一律交人工
 # 目的港里出现这些就是"说明文字/服务码/占位符"，不许部分命中就放过（只去X/Y、Base port via Z、(未注明…)）
 POD_JUNK = re.compile(r"[()（）]|未注明|只去|via\b|base ?port|port group|待定|未拆|多港", re.I)
 # 判脏之前先剥掉结尾的两位国家码消歧后缀（Cartagena(CO)/Manzanillo(MX)），否则会被误报成"含说明文字"
 COUNTRY_SUFFIX = re.compile(r"\([A-Za-z]{2}\)\s*$")
-# 内陆铁路点标记：by rail/CY/ICD/铁路/内陆 —— 这类目的港是"经铁路到内陆城市"，标记自带业务含义（非乱码说明），
-# 单独引导"填海运港+内陆点入备注"，不混进"含说明文字"。CY/ICD 用词边界防误伤普通词。
+# 内陆点标记：by rail/CY/ICD/铁路/内陆。它们是业务可查询目的点，不再强制改写成海港；
+# 展开阶段保留原写法，校验阶段只要港/港群主数据存在即按规范值通过。
 INLAND_RAIL_RE = re.compile(r"by[\s-]*rail|rail\s*way|inland|铁路|内陆|\bICD\b|\bCY\b", re.I)
 PLACEHOLDER = re.compile(r"^\s*[（(].*[)）]\s*$|未注明|待定|^\s*无\s*$", re.I)
-CARRIER_SHAPE = re.compile(r"^[A-Z][A-Z0-9&\-]{1,5}$")   # 只有像船司缩写的未知 token 才允许自动补主数据
+CARRIER_SHAPE = re.compile(r"^[A-Z][A-Z0-9&\- .]{1,19}$")   # 未知但像船司代码/简称的 token 才允许自动补主数据
 
+
+CARRIER_FALLBACK = "UNIFEEDER"
 
 def fold(s: Any) -> str:
     """匹配用归一：去音标、转小写、压掉 . , ' - ( ) —— Antwerpen / Göteborg / Pecém 都对得上。"""
@@ -764,13 +834,101 @@ def norm_ctype(ct: Any) -> str:
     c = str(ct or "").upper()
     if c in ("20GP", "20"):
         return "20GP"
+    if c in FORTY_GP_VARIANTS:
+        return "40GP"
     if c in ("40NOR", "40N", "40NOR/HC"):
         return "40NOR"
     if c in ("45HQ/HC", "45HQ", "45HC"):
         return "45HQ/HC"
-    if c.startswith("40"):
+    if c in ("40HQ/HC", "40HQ-HC", "40HQ", "40HC", "40"):
         return "40HQ/HC"
     return str(ct or "")
+
+
+_VIA_EN = re.compile(
+    r"\bVIA\s+([A-Z][A-Z .'/&-]{1,48}?)(?=\s*中?\s*(?:$|[\n,，。;；]|\d|FT\b|DIR(?:ECT)?\b|TRANS\b|USD\b|RMB\b))",
+    re.I)
+_VIA_CN = re.compile(r"(?:经|经由)\s*([^，。；;\n]{1,40}?)(?:中转|转)", re.I)
+_TOKEN_TRANSFER_ASCII = re.compile(r"([A-Za-z][A-Za-z ._'-]{1,24}?)\s*(?:中)?转", re.I)
+_TOKEN_TRANSFER = re.compile(r"([A-Za-z\u4e00-\u9fff][A-Za-z\u4e00-\u9fff ._-]{1,24})\s*转", re.I)
+_TRANSFER_ONLY = re.compile(r"\bTRANS\b|中转|转运", re.I)
+
+
+def transport_modes_from_text(text: Any) -> list[str]:
+    """Collect explicit transport modes without inventing a default."""
+    body = split_quote(text)[0]
+    modes: list[str] = []
+    for match in _VIA_EN.finditer(body):
+        mode = normalize_transport_mode("VIA " + match.group(1))
+        if mode.startswith("VIA "):
+            modes.append(mode)
+    for match in _VIA_CN.finditer(body):
+        mode = normalize_transport_mode("VIA " + match.group(1))
+        if mode.startswith("VIA "):
+            modes.append(mode)
+    for match in _TOKEN_TRANSFER_ASCII.finditer(body):
+        mode = normalize_transport_mode("VIA " + match.group(1))
+        if mode.startswith("VIA "):
+            modes.append(mode)
+    for match in _TOKEN_TRANSFER.finditer(body):
+        terminal = match.group(1).strip()
+        if terminal.endswith("中") or "中转" in terminal:
+            continue
+        mode = normalize_transport_mode("VIA " + terminal)
+        if mode.startswith("VIA "):
+            modes.append(mode)
+    if re.search(r"直达|直航|\bDIRECT\b", body, re.I):
+        modes.append("DIRECT")
+    if not modes and _TRANSFER_ONLY.search(body):
+        modes.append("TRANS")
+    return list(dict.fromkeys(modes))
+
+
+def transport_mode_from_text(text: Any) -> str:
+    """Extract only explicit direct/transfer wording from the current message body."""
+    body = split_quote(text)[0]
+    modes = transport_modes_from_text(body)
+    if modes:
+        via = next((mode for mode in modes if mode.startswith("VIA ")), "")
+        return via or modes[0]
+    if re.search(r"\bVIA\b", body, re.I):
+        return "TRANS"
+    return ""
+
+
+def transport_mode_for_record(record: Dict[str, Any]) -> str:
+    """Use row evidence first; never broadcast one VIA across ambiguous source rows."""
+    explicit = normalize_transport_mode(record.get("运输方式"))
+    if explicit:
+        return explicit
+    for field in ("证据", "备注"):
+        inferred = transport_mode_from_text(record.get(field))
+        if inferred:
+            return inferred
+    modes = transport_modes_from_text(record.get("消息原文"))
+    return modes[0] if len(modes) == 1 else ""
+
+
+def normalize_transport_mode(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if re.fullmatch(r"(?:直达|直航|DIRECT)", text, re.I):
+        return "DIRECT"
+    if re.fullmatch(r"(?:TRANS|VIA)", text, re.I):
+        return "TRANS"
+    via = re.sub(r"^(?:中转|经|经由|VIA)\s*(?:·|:|-)?\s*", "", text, flags=re.I)
+    if via != text and via.strip():
+        via = re.sub(r"转$", "", via.strip())
+        via = re.sub(r"(?<=[A-Za-z0-9])中$", "", via.strip())
+        via = re.sub(r"^(?:通过|全程|卖价|改)\s*", "", via.strip(), flags=re.I)
+        via = re.split(r"\s+(?:\d+\s*FT\b|FT\s*\d+|DIR(?:ECT)?\b|TRANS\b|USD\b|RMB\b)",
+                       via, maxsplit=1, flags=re.I)[0].strip()
+        terminals = [part.strip(" .") for part in re.split(r"\s*(?:/|、|,|，|\+|和|&)\s*", via) if part.strip(" .")]
+        return "VIA " + " / ".join(terminals) if terminals else "TRANS"
+    if _TRANSFER_ONLY.search(text):
+        return "TRANS"
+    return text
 
 
 DEFAULT_CURRENCY = "USD"
@@ -791,8 +949,42 @@ def normalize_currency(value: Any, default: str | None = DEFAULT_CURRENCY) -> st
     return text
 
 
+_CUTOFF_MD = re.compile(r'(?:(\d{1,2})月)?(\d{1,2})[./-](\d{1,2})\s*(?:全天)?\s*(?:截单|截关|截港)', re.I)
+_CUTOFF_CN = re.compile(r'(?:(\d{1,2})月)?(\d{1,2})[日号]?\s*(?:全天)?\s*(?:截单|截关|截港)', re.I)
+
+
+def cutoff_valid_to(raw: Any, message_time: Any = None) -> str:
+    """Return the explicit cutoff/cutoff-port date that ends a quote."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    m = _CUTOFF_MD.search(text)
+    if m:
+        month, day = m.group(2), m.group(3)
+    else:
+        m = _CUTOFF_CN.search(text)
+        if not m:
+            return ""
+        month, day = m.group(1), m.group(2)
+    try:
+        anchor = datetime.fromisoformat(str(message_time or now_cn())[:19]).date()
+        year = anchor.year
+        return datetime(year, int(month or anchor.month), int(day)).date().isoformat()
+    except (TypeError, ValueError):
+        return ""
+
+
+def apply_cutoff_validity(rec: Dict[str, Any]) -> Dict[str, Any]:
+    cutoff = cutoff_valid_to(rec.get("船期截关"), rec.get("消息时间"))
+    valid_from = str(rec.get("有效期起") or "").strip()[:10]
+    current = str(rec.get("有效期止") or "").strip()[:10]
+    if cutoff and (not valid_from or cutoff >= valid_from) and (not current or cutoff < current):
+        rec["有效期止"] = cutoff
+    return rec
+
+
 def ctype_list(raw: Any) -> List[str]:
-    """20GP/40HQ/HC/40NOR/45HQ/HC" → 逐档拆分；识别不了就返回 [] 表示不拆。
+    """20GP/40HQ/HC/40GP/40NOR/45HQ/HC → 逐档拆分；识别不了就返回 [] 表示不拆。
     规范档名 40HQ/HC 自带斜杠，所以只能贪婪匹配已知写法，不能按分隔符裸切。"""
     s = str(raw or "").strip()
     if not s:
@@ -802,13 +994,18 @@ def ctype_list(raw: Any) -> List[str]:
         return []
     if _CTYPE_FORM.sub("", s).strip(" /、,，;；\t"):
         return []                                   # 还有认不出的内容 → 不猜，交给闸门判脏
-    out = [norm_ctype(t) for t in toks]
+    out = [norm_ctype(t) if ctype_ok(t) else t for t in toks]
     return out if all(o in CTYPE_ENUM for o in out) else []
 
 
 def ctype_ok(raw: Any) -> bool:
-    """柜型写法白名单：norm_ctype 会把任何 40 开头的都归成 40HQ/HC，这里挡住 45GP/40OT 这类脏值。"""
+    """Accept the five canonical cabinet types and their explicit aliases."""
     return fold(raw) in {fold(f) for f in CTYPE_FORMS}
+
+
+def container_variant(raw: Any) -> str:
+    value = str(raw or "").strip().upper()
+    return "40GP" if value in FORTY_GP_VARIANTS else ""
 
 
 def build_index(pairs: List[Tuple[Any, str]]) -> Dict[str, str]:
@@ -828,8 +1025,22 @@ def build_index(pairs: List[Tuple[Any, str]]) -> Dict[str, str]:
 def _split_port(v: Any) -> List[str]:
     if not v:
         return [""]
+    def outer_parts(text: str) -> List[str]:
+        parts, buf, depth = [], [], 0
+        for char in text:
+            if char in "(（":
+                depth += 1
+            elif char in ")）" and depth:
+                depth -= 1
+            if char in "/、" and depth == 0:
+                parts.append("".join(buf))
+                buf = []
+            else:
+                buf.append(char)
+        parts.append("".join(buf))
+        return parts
     parts = []
-    for item in PORT_SEP.split(str(v)):
+    for item in outer_parts(str(v)):
         # Only a list of full LOCODEs is a comma delimiter. Keep port/country
         # names such as "Manzanillo,MX" intact for the existing lookup.
         tokens = re.split(r"[,，]", item) if LOCODE_LIST.fullmatch(item.strip()) else [item]
@@ -878,8 +1089,10 @@ class Master:
         self.name_idx = {fold(p["name"]): p["name"] for p in self.ports}
         # 键源不含 country：两位国家码每个港都有，必然指向几十个港被歧义规则丢弃（2026-09-12 体检实测），
         # 国家只用于筛选与展示，不参与归一
+        # city/country are metadata, never aliases. City-level routing belongs to an
+        # explicit port/group alias so a city name cannot silently select one terminal.
         self.port_idx = build_index(pairs(self.ports, "name", [
-            "name", "name_cn", "name_en", "city", "aliases"]))
+            "name", "name_cn", "name_en", "aliases"]))
         self.carrier_idx = build_index(pairs(self.carriers, "code",
                                             ["code", "name_en", "name_cn", "aliases"]))
         self.route_idx = build_index(pairs(self.routes, "name", ["name", "aliases"]))
@@ -900,7 +1113,7 @@ class Master:
         self.group_by_name: Dict[str, Dict[str, Any]] = {}
         self.member_to_groups: Dict[str, List[str]] = {}
         for g in self.group_rows:
-            members, specials = split_list(g.get("members")), split_list(g.get("specials"))
+            members, specials = member_list(g.get("members")), member_list(g.get("specials"))
             info = {"name": g["name"], "label": g.get("label") or "", "aliases": g.get("aliases") or "", "members": members,
                     "specials": specials, "kind": g.get("kind") or "pod",
                     "note": g.get("note") or ""}
@@ -928,7 +1141,7 @@ class Master:
         for p in self.ports:
             nm = str(p.get("name") or "").strip()
             _add_variant(nm, nm)
-            for c in ("name_en", "name_cn", "city"):
+            for c in ("name_en", "name_cn"):
                 _add_variant(nm, p.get(c))
             for v in split_list(p.get("aliases")):
                 _add_variant(nm, v)
@@ -937,6 +1150,25 @@ class Master:
             if str(r.get("kind") or "") in ("pol", "pod") and tgt in self.name_variants:
                 _add_variant(tgt, r.get("alias"))
 
+    def carrier_from_text(self, text: Any) -> str:
+        """船名/文中出现承运人品牌词时返回其 code（最长词优先、词界匹配，避免 ONE 命中 MONEY 之类）。"""
+        low = str(text or "").casefold()
+        if not low:
+            return ""
+        best, best_len = "", 0
+        for c in self.carriers:
+            code = str(c.get("code") or "").strip()
+            if not code:
+                continue
+            toks = [code, c.get("name_en"), c.get("name_cn"), *split_list(c.get("aliases"))]
+            for tok in toks:
+                tok = str(tok or "").strip().casefold()
+                if len(tok) < 2:
+                    continue
+                if len(tok) > best_len and re.search(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", low):
+                    best, best_len = code, len(tok)
+        return best
+
     # ---- 单值归一 ----
     def contextual_record(self, rec):
         if not self.context_aliases:
@@ -944,7 +1176,7 @@ class Master:
         from services.learning_policy import apply_context_aliases
         context = dict(rec)
         raw = str(rec.get('船司') or '')
-        context['船司'] = self.carrier_idx.get(fold(raw)) or raw
+        context['船司'] = self.carrier_idx.get(fold(raw)) or CARRIER_FALLBACK
         result = apply_context_aliases(context, self.context_aliases, fold,
                                        lambda carrier:self.carrier_idx.get(fold(carrier)) or carrier)
         if result.get('船司') == context['船司']:
@@ -1092,6 +1324,7 @@ class Master:
                 else:
                     pols.append(final)
         ctype_raw = str(rec.get("柜型") or "").strip()
+        subtype = container_variant(ctype_raw)
         carriers = self.split_carriers(rec.get("船司"), conn, allow_carrier_add, src, grp)
         route = self.lookup(rec.get("航线"), self.route_idx)
         # 柜型多档：先整体归一（"40HQ/HC" 自带斜杠，不是多值）；确为多档则价格必须逐一对应，
@@ -1103,8 +1336,7 @@ class Master:
         if len(ctypes) > 1 and len(set(ctypes)) == len(ctypes):
             cts = list(zip(ctypes, prices)) if len(prices) == len(ctypes) else [(n, "") for n in ctypes]
         else:
-            # 白名单内才归一：norm_ctype 的 startswith("40") 会把 40GP 悄悄变成 40HQ/HC（普柜≠高柜），
-            # 悄悄改值比打回更糟——原样留着让柜型硬闸报出来
+            # 白名单内才归一：40GP 与 40HQ/HC 必须保持独立；识别不了的原样留着让硬闸报出来。
             cts = [(norm_ctype(ctype_raw) if ctype_ok(ctype_raw) else ctype_raw, price_raw)]
         out, seen = [], set()
         for po in pods:
@@ -1114,6 +1346,7 @@ class Master:
                         e = dict(rec)
                         e.update({"目的港": po, "起运港": ol, "柜型": ct,
                                   "船司": cr or (rec.get("船司") or ""),
+                                  "柜型细分": rec.get("柜型细分") or (subtype if ct == "40HQ/HC" else ""),
                                   # 航线只补空、绝不覆盖已明示值：实测按 ports.source 派生覆盖会把
                                   # 617 条正确航线改错（Ambarli 地东→地中海、Gdansk 波罗的海→北欧等）
                                   "航线": route or (rec.get("航线") or "") or self.derive_route(po)})
@@ -1141,6 +1374,21 @@ class Master:
                 out += self.name_variants.get(member, [])
             uniq = [v for v in dict.fromkeys(out) if v]
             return f"{col} IN ({','.join('?' * len(uniq))})", uniq
+        # 销售只会输入 "Cartagena" 这类裸名；规范名带国家码（Cartagena(CO)/(ES)）时
+        # 必须按名称前缀一次性带出全部同名港，不能只命中别名里的那一个。
+        key = fold(val)
+        if len(key) >= 4:
+            prefix_hits = [p["name"] for p in self.ports if fold(p["name"]).startswith(key)]
+            if 1 < len(prefix_hits) <= 20:
+                out = [val]
+                for name in prefix_hits:
+                    out += [name] + self.name_variants.get(name, [])
+                    for gname in self.member_to_groups.get(name, []):
+                        info = self.group_by_name[gname]
+                        if info["kind"] in (side, "both"):
+                            out += [gname, info["label"], *split_list(info["aliases"])]
+                uniq = [v for v in dict.fromkeys(out) if v]
+                return f"{col} IN ({','.join('?' * len(uniq))})", uniq
         decision = self.name_resolver.resolve(side, val)
         if decision["status"] in ("ambiguous", "invalid_target"):
             return "1=0", []
@@ -1236,6 +1484,7 @@ def canon_for_key(val: str) -> str:
 
 
 def normalize(cn_record: Dict[str, Any], kind: str, now: str, origin: str, entry_id: Optional[str] = None) -> Dict[str, Optional[str]]:
+    cn_record = apply_cutoff_validity(dict(cn_record))
     spec = TABLES[kind]
     row: Dict[str, Optional[str]] = {c: None for c in ITEM_COLUMNS}
     # 先采用目标分类的字段名：海运费USD 与 价格USD 共用 price_usd，不能让另一别名覆盖。
@@ -1251,12 +1500,16 @@ def normalize(cn_record: Dict[str, Any], kind: str, now: str, origin: str, entry
         v = coerce(cn_record.get(cn))
         if v is not None:
             row[col] = v
+    row["transport_mode"] = (normalize_transport_mode(row.get("transport_mode"))
+                             or transport_mode_for_record(cn_record))
     if not row.get("status"):
         row["status"] = DEFAULT_STATUS[kind]
     if kind == "rates":
         row["currency"] = normalize_currency(cn_record.get("币种"))
     elif cn_record.get("币种"):
         row["currency"] = normalize_currency(cn_record.get("币种"), default="")
+    row["dead_freight_currency"] = normalize_currency(
+        cn_record.get("亏舱费币种"), default=DEFAULT_CURRENCY)
     row["record_type"] = kind
     row["entry_id"] = entry_id or new_entry_id()
     if origin == "manual":
@@ -1270,6 +1523,8 @@ def normalize(cn_record: Dict[str, Any], kind: str, now: str, origin: str, entry
     basis = "\x1f".join(canon_for_key(str(row.get(f) or "")) for f in legacy_keys)
     if row.get("currency") and row["currency"] != DEFAULT_CURRENCY:
         basis += "\x1fcurrency=" + str(row["currency"])
+    if row.get("dead_freight_currency") and row["dead_freight_currency"] != DEFAULT_CURRENCY:
+        basis += "\x1fdead_freight_currency=" + str(row["dead_freight_currency"])
     for column in QUOTE_VARIANT_FIELDS.values():
         if row.get(column):
             basis += "\x1f" + column + "=" + canon_for_key(str(row[column]))
@@ -1293,15 +1548,22 @@ def upsert_rows(conn: sqlite3.Connection, kind: str, rows: List[Dict[str, Option
     cols = sorted({c for r in rows for c in r} | {"publisher_id"} | ({"currency"} if freight_has_currency else set()))
     ph = ",".join("?" * len(cols))
     upd = ",".join(f"{c}=excluded.{c}" for c in cols if c not in ("content_key", "entry_id"))
-    sql = (f'INSERT INTO {table} ({",".join(cols)}) VALUES ({ph}) '
-           f'ON CONFLICT(content_key) DO UPDATE SET {upd}')
+    insert_sql = (f'INSERT INTO {table} ({",".join(cols)}) VALUES ({ph}) '
+                  f'ON CONFLICT(content_key) DO UPDATE SET {upd}')
+    entry_update = ",".join(f"{c}=excluded.{c}" for c in cols if c != "entry_id")
+    entry_upsert_sql = (f'INSERT INTO {table} ({",".join(cols)}) VALUES ({ph}) '
+                        f'ON CONFLICT(entry_id) DO UPDATE SET {entry_update}')
     for r in rows:
         if freight_has_currency and not r.get("currency"):
             r["currency"] = DEFAULT_CURRENCY
         r["publisher_id"] = ((trusted_publisher_id if trusted_publisher_is_canonical else
                               canonical_publisher(conn, trusted_publisher_id))
                              if trusted_publisher_id else resolve_publisher(conn, r, now_cn()))
-        conn.execute(sql, [r.get(c) for c in cols])
+        entry_id = r.get('entry_id')
+        content_exists = conn.execute(f'SELECT 1 FROM {table} WHERE content_key=?',
+                                      (r.get('content_key'),)).fetchone()
+        conn.execute(insert_sql if content_exists else (entry_upsert_sql if entry_id else insert_sql),
+                     [r.get(c) for c in cols])
     if commit:
         conn.commit()
     return len(rows)
@@ -1325,17 +1587,10 @@ def resolve_core(master: "Master", kind: str, rec: Dict[str, Any]) -> Tuple[Dict
         if not raw:
             return ""
         outs = []
+        whole_name, whole_ok = master.lookup_port(raw, side, grp)
+        if whole_ok:
+            return whole_name
         for tok in _split_port(raw):
-            # 原文明确标识 by rail/CY/ICD 的是内陆交付点，即使同名地点恰好存在于港口
-            # 主数据，也不能被当作海港目的港放行。
-            if INLAND_RAIL_RE.search(tok):
-                cur_note = str(rec.get("备注") or "").strip()
-                tag = f"内陆铁路点(by rail)：{tok}"
-                if tag not in cur_note:
-                    rec["备注"] = (cur_note + ("；" if cur_note else "") + tag)
-                errors.append({"field": cn, "input": tok,
-                               "msg": f"{cn}「{tok}」是内陆铁路点(by rail)，请把{cn}改成对应海运港(如 Genova/Venice/Trieste/Ravenna)；内陆目的地已记入备注供销售查看"})
-                outs.append(tok); continue
             g = master.group_for(tok, side, grp)            # One canonical group plus scoped aliases.
             if g:
                 outs.append(g); continue
@@ -1348,9 +1603,6 @@ def resolve_core(master: "Master", kind: str, rec: Dict[str, Any]) -> Tuple[Dict
             name, ok = master.lookup_port(tok, side, grp)   # 专属别名 → 港口别名/中英/拼音/LOCODE
             if ok:
                 outs.append(name); continue                 # 命中即放过：Caldera(CR)/Cartagena(CO) 是合法规范名
-            # 内陆铁路点：带 by rail/CY/ICD/铁路/内陆 等【原文自带标记】的内陆城市（Milan(by rail) 米兰）。
-            # 标记是有效业务知识，不笼统判"含说明文字"：① 整条原值搬进备注（销售端详情可见"经铁路至X"）
-            # ② 专属引导让审核员把目的港填成对应海运港。裸写的 Milan/Padova（无标记）不走这里，仍按"不在主数据"人工判。
             # "国家(港名)"写法兜底：图片目的港常写成 Mexico(Progreso)/Brazil(Santos)，
             # 整串不在别名里但括号内港名主数据有 → 剥括号内核再试，命中就归一，别误判"含说明文字"
             inner = re.search(r'[（(]([A-Za-z][A-Za-z .\'&/-]*)[）)]\s*$', tok)
@@ -1366,9 +1618,14 @@ def resolve_core(master: "Master", kind: str, rec: Dict[str, Any]) -> Tuple[Dict
             outs.append(tok)
         return "/".join(outs)
 
-    def master_side(cn: str, idx: Dict[str, str], multi: bool = False, scope_kind: str = "") -> str:
+    def master_side(cn: str, idx: Dict[str, str], multi: bool = False,
+                    scope_kind: str = "", joiner: str = "/") -> str:
         raw = str(rec.get(cn) or "").strip()
         if not raw:
+            if cn == "船司" and kind in ("rates", "space"):
+                # 原文未给承运人：先看船名是否命中船司品牌词，命中即用；否则落 UN(外配，全局可见)
+                vc = master.carrier_from_text(rec.get("船名航次"))
+                return vc or CARRIER_FALLBACK
             return ""
         if multi:            # 船司列：ONE/HPL/MSC/HMM 这类共舱串逐个匹配，全命中才放过（预检不写主数据）
             hits = []
@@ -1378,7 +1635,7 @@ def resolve_core(master: "Master", kind: str, rec: Dict[str, Any]) -> Tuple[Dict
                 if not h:
                     errors.append({"field": cn, "input": t, "msg": f"{cn}「{t}」不在主数据里"})
                 hits.append(h or t)
-            return "/".join(dict.fromkeys(hits))
+            return joiner.join(dict.fromkeys(hits))
         hit = (master.scoped(scope_kind, raw, grp) if scope_kind else "") \
             or idx.get(fold(raw)) or idx.get(fold(raw.split(",")[0]))
         if hit:
@@ -1389,7 +1646,13 @@ def resolve_core(master: "Master", kind: str, rec: Dict[str, Any]) -> Tuple[Dict
     resolved["起运港"] = port_side("起运港", "pol")
     resolved["目的港"] = port_side("目的港", "pod")
     resolved["船司"] = master_side("船司", master.carrier_idx, multi=True, scope_kind="carrier")
-    resolved["航线"] = master_side("航线", master.route_idx, scope_kind="route")
+    raw_route = str(rec.get("航线") or "").strip()
+    if raw_route and not master.route_idx.get(fold(raw_route)):
+        composite = _split_composite_route(raw_route, master.routes)
+        if composite:
+            rec["航线"] = ",".join(composite)
+    resolved["航线"] = master_side("航线", master.route_idx, multi=True,
+                                   scope_kind="route", joiner=",")
     if not resolved["航线"]:      # 航线是港口的子属性：为空时按目的港补（只补空，不覆盖明示值）
         resolved["航线"] = master.derive_route(resolved["目的港"])
 
@@ -1400,16 +1663,10 @@ def resolve_core(master: "Master", kind: str, rec: Dict[str, Any]) -> Tuple[Dict
                            "msg": "船名航次是占位符，按未填处理（原图/原文没写就留空交人工）"})
 
     for cn in REQUIRED_BY_KIND.get(kind, ()):
-        if not str(rec.get(cn) or "").strip():
+        if not str(rec.get(cn) or "").strip() and not str(resolved.get(cn) or "").strip():
             errors.append({"field": cn, "input": "", "msg": f"{cn}不得为空"})
     if kind in VALIDITY_REQUIRED_KINDS:
-        vf = str(rec.get("有效期起") or "").strip()
-        vt = str(rec.get("有效期止") or "").strip()
-        if not (vf or vt):
-            errors.append({"field": "有效期", "input": "", "msg": "有效期不得为空"})
-        for cn, v in (("有效期起", vf), ("有效期止", vt)):
-            if v and not _ISO_DATE.match(v):
-                errors.append({"field": cn, "input": v, "msg": f"{cn}必须是 ISO 日期 YYYY-MM-DD"})
+        errors.extend(validity_errors(rec))
     return resolved, errors
 
 
@@ -1423,10 +1680,12 @@ def name_resolution_shadow(master, rec, resolved, errors):
         if not raw:
             continue  # Derived route/default values are business rules, not alias recognition.
         tokens = _split_port(raw) if side in ("pol", "pod") else (
-            [v.strip() for v in CARRIER_SEP.split(raw) if v.strip()] if side == "carrier" else [raw])
+            [v.strip() for v in CARRIER_SEP.split(raw) if v.strip()]
+            if side in ("carrier", "route") else [raw])
         matches = [master.name_resolver.resolve(side, value, group) for value in tokens]
         accepted = all(value["status"] == "resolved" for value in matches)
-        canonical = "/".join(dict.fromkeys(value["canonical"] for value in matches)) if accepted else None
+        canonical = ("," if side == "route" else "/").join(
+            dict.fromkeys(value["canonical"] for value in matches)) if accepted else None
         legacy_ok = not any(error["field"] == field for error in errors)
         equal = accepted == legacy_ok and (not accepted or canonical == resolved.get(field))
         comparisons.append({"field": field, "input": raw, "legacy": resolved.get(field),
@@ -1449,13 +1708,27 @@ def validate_record(conn: sqlite3.Connection, master: "Master", kind: str,
             rec["币种"] = normalize_currency(rec.get("币种"), default=DEFAULT_CURRENCY if kind == "rates" else "")
         except ValueError as error:
             errors.append({"field": "币种", "input": str(rec.get("币种") or ""), "msg": str(error)})
+    if rec.get("亏舱费") or rec.get("亏舱费币种"):
+        try:
+            rec["亏舱费币种"] = normalize_currency(
+                rec.get("亏舱费币种"), default=DEFAULT_CURRENCY)
+        except ValueError as error:
+            errors.append({"field": "亏舱费币种", "input": str(rec.get("亏舱费币种") or ""), "msg": str(error)})
     cv = str(rec.get("柜型") or "").strip()
     if cv and not ctype_ok(cv):
-        errors.append({"field": "柜型", "input": cv, "msg": "柜型只四档：20GP / 40HQ/HC / 40NOR / 45HQ/HC"})
+        errors.append({"field": "柜型", "input": cv, "msg": "柜型只五档：20GP / 40HQ/HC / 40GP / 40NOR / 45HQ/HC"})
+    transport_mode = normalize_transport_mode(rec.get("运输方式"))
+    if not transport_mode and not rec.get("_运输方式已判定"):
+        transport_mode = transport_mode_for_record(rec)
+        if transport_mode:
+            rec["运输方式"] = transport_mode
+    if transport_mode and transport_mode not in ("DIRECT", "TRANS") and not transport_mode.startswith("VIA "):
+        errors.append({"field": "运输方式", "input": str(rec.get("运输方式") or ""),
+                       "msg": "运输方式只允许 DIRECT、VIA 港口或 TRANS"})
     st = str(rec.get("舱位类型") or "").strip()
     if kind == "space" and st and st not in SPACE_TYPE_ENUM:
         errors.append({"field": "舱位类型", "input": st,
-                       "msg": "舱位类型只十一档：" + " / ".join(SPACE_TYPE_ENUM)})
+                       "msg": "舱位类型只允许：" + " / ".join(SPACE_TYPE_ENUM)})
     if kind == "space" and st == "现舱" and not any(
             str(rec.get(field) or "").strip()
             for field in (*SPACE_DESTINATION_SCOPE_FIELDS, "船名航次", "箱量", "箱型箱量")):
@@ -1472,7 +1745,8 @@ def validate_record(conn: sqlite3.Connection, master: "Master", kind: str,
         cn = inv.get(col)
         v = str(rec.get(cn) or "").strip() if cn else ""
         if v and not re.fullmatch(r"\d+", v):
-            errors.append({"field": cn or col, "input": v, "msg": f"{label} 必须是非负整数"})
+            errors.append({"field": cn or col, "input": v,
+                           "msg": f"{label} 必须是非负整数（收到「{v}」）"})
     warnings = []
     candidates = master.route_candidates(resolved.get("目的港") or "")
     if not resolved.get("航线") and candidates:
@@ -1543,6 +1817,29 @@ def split_quote(text: Any) -> Tuple[str, Optional[str], Optional[str]]:
     return text[:m.start()], m.group("body").strip(), (mid.group(1) if mid else None)
 
 
+def _quoted_message_has_quote(conn: sqlite3.Connection, mid: str, kind: str) -> bool:
+    """A reply is duplicate-review only when the quoted message has a stored quote."""
+    value = normalize_identity_query(mid)
+    if not value:
+        return False
+    table = TABLES[kind]["table"]
+    formal_mid = _normalized_message_id_sql("mid")
+    if conn.execute(f"SELECT 1 FROM {table} WHERE {formal_mid}=? LIMIT 1", (value,)).fetchone():
+        return True
+    pending_mid = _normalized_message_id_sql("json_extract(p.payload,'$.消息ID')")
+    return bool(conn.execute(
+        "SELECT 1 FROM pending_records p WHERE " + pending_mid + "=? AND review_status='awaiting' LIMIT 1",
+        (value,)).fetchone())
+
+
+_CURRENT_BODY_PRICE = re.compile(r'(?<!\d)(?:\d{3,6})(?:\s*/\s*\d{3,6})?(?!\d)')
+
+
+def _current_body_has_explicit_price(body: Any) -> bool:
+    """An amount in the reply body means it is a new quote, not a pure duplicate follow-up."""
+    return bool(_CURRENT_BODY_PRICE.search(str(body or '')))
+
+
 def _walk_to_current(conn: sqlite3.Connection, kind: str, content_key: str, depth: int = 20, viewer: str = "") -> str:
     """从任意一版顺 supersedes 反查链向后走到『当前生效』版；断链/成环退回手上这版。
     方向铁律：只由旧→新走，不把死版本当更新目标，也绝不反向覆盖新行。"""
@@ -1595,12 +1892,172 @@ def find_quoted_target(conn: sqlite3.Connection, kind: str,
     return None
 
 
+_PRICE_EXTENSION_INTENT = re.compile(
+    r"价格沿用|价格延用|价格顺延|价格不变|原价沿用|原价延用|"
+    r"(?:有效期|价格).{0,12}(?:延长|延用|顺延)(?:至|到)?", re.I)
+PRICE_EXTENSION_ENABLED = False
+DUPLICATE_REVIEW_TEST = True
+_EXTENSION_PRODUCT_COLUMNS = ("pod", "container_type", "service_name", "destination_terminal",
+                              "container_variant", "transport_mode")
+
+
+def _iso_add_days(value: Any, days: int) -> Optional[str]:
+    try:
+        return (datetime.fromisoformat(str(value or "")[:10]) + timedelta(days=days)).date().isoformat()
+    except ValueError:
+        return None  # Unparseable legacy dates stay non-candidates rather than guessed.
+
+
+def _extension_candidate(conn: sqlite3.Connection, kind: str, rec: Dict[str, Any],
+                         resolved: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Resolve an explicit price-extension message to one previous current product."""
+    if not PRICE_EXTENSION_ENABLED:
+        return None
+    if kind != "rates" or not _PRICE_EXTENSION_INTENT.search(split_quote(rec.get("消息原文"))[0] or ""):
+        return None
+    new_from = str(rec.get("有效期起") or "").strip()
+    new_to = str(rec.get("有效期止") or "").strip()
+    body = split_quote(rec.get("消息原文"))[0] or ""
+    allow_overlap = bool(re.search(r"(?:延长|顺延|延用).{0,8}(?:至|到)", body, re.I))
+    selected = rec.get("_沿用选择") or {}
+    selected_key = str(selected.get("content_key") or "").strip() if isinstance(selected, dict) else ""
+    if selected_key:
+        row = conn.execute(
+            "SELECT entry_id,content_key,publisher_id,sender,source_group,carrier,pol,pod,route,"
+            "service_name,destination_terminal,container_variant,transport_mode,container_type,"
+            "price_usd,currency,dead_freight,dead_freight_currency,free_days,transit_days,remark,"
+            "valid_from,valid_to,message_time FROM freight_items WHERE content_key=? AND record_type=? AND status=?",
+            (selected_key, kind, DEFAULT_STATUS[kind])).fetchone()
+        if not row:
+            raise ValueError("选择的上一期记录不存在或已不是当前生效版本")
+        row = dict(row)
+        if (str(row.get("source_group") or "") != str(rec.get("来源群") or "") or
+                str(row.get("sender") or "") != str(rec.get("发送人") or "") or
+                str(row.get("carrier") or "") != str(resolved.get("船司") or "") or
+                str(row.get("pol") or "") != str(resolved.get("起运港") or "")):
+            raise ValueError("选择的上一期记录与来源群、发布人、船司或起运港不一致")
+        route = str(resolved.get("航线") or "").strip()
+        if route and str(row.get("route") or "") != route:
+            raise ValueError("选择的上一期记录与业务航线不一致")
+        # Manual choice resolves destination alias, service and terminal differences; cabinet must agree.
+        for col, cn in (("container_type", "柜型"),):
+            current = norm_ctype(rec.get(cn)) if col == "container_type" else str(rec.get(cn) or "").strip()
+            if current and str(row.get(col) or "").strip() != current:
+                raise ValueError("选择的上一期记录与%s不一致" % cn)
+        return {"status": "unique", "publisher_id": row.get("publisher_id"), "candidates": [row],
+                "evidence": [row], "new_from": new_from, "new_to": new_to, "allow_overlap": allow_overlap}
+    publisher_id = resolve_publisher(conn, rec, now_cn())
+    where = ["record_type=?", "status=?",
+             "COALESCE(source_group,'')=?", "COALESCE(carrier,'')=?",
+             "COALESCE(pol,'')=?"]
+    args: List[Any] = [kind, DEFAULT_STATUS[kind], str(rec.get("来源群") or "").strip(),
+                       str(resolved.get("船司") or "").strip(), str(resolved.get("起运港") or "").strip()]
+    route = str(resolved.get("航线") or "").strip()
+    if route:
+        where.append("COALESCE(route,'')=?")
+        args.append(route)
+    if publisher_id:
+        where.append("COALESCE(publisher_id,'')=?")
+        args.append(publisher_id)
+    else:
+        where.append("COALESCE(sender,'')=?")
+        args.append(str(rec.get("发送人") or "").strip())
+    if new_from:
+        where.append("COALESCE(valid_to,'')>=?")
+        args.append(_iso_add_days(new_from, -120) or "0000-00-00")
+    rows = [dict(row) for row in conn.execute(
+        "SELECT entry_id,content_key,publisher_id,sender,source_group,carrier,pol,pod,route,"
+        "service_name,destination_terminal,container_variant,transport_mode,container_type,"
+        "price_usd,currency,dead_freight,dead_freight_currency,free_days,transit_days,remark,"
+        "valid_from,valid_to,message_time FROM freight_items WHERE " + " AND ".join(where) +
+        " ORDER BY message_time DESC,id DESC LIMIT 200", args).fetchall()]
+    product_values = {
+        "pod": resolved.get("目的港", ""), "container_type": norm_ctype(rec.get("柜型")),
+        "service_name": rec.get("航线服务", ""), "destination_terminal": rec.get("目的码头", ""),
+        "container_variant": rec.get("柜型细分", ""), "transport_mode": rec.get("运输方式", ""),
+    }
+    candidates: List[Dict[str, Any]] = []
+    for row in rows:
+        product_diff = [col for col in _EXTENSION_PRODUCT_COLUMNS
+                        if str(row.get(col) or "").strip() != str(product_values.get(col) or "").strip()]
+        contiguous = bool(new_from and _iso_add_days(row.get("valid_to"), 1) == new_from)
+        extended = bool(allow_overlap and new_from and new_to and
+                        str(row.get("valid_from") or "") <= new_from <= str(row.get("valid_to") or "") < new_to)
+        if not product_diff and (contiguous or extended):
+            candidates.append(dict(row))
+    status = "unique" if len(candidates) == 1 else "ambiguous" if len(candidates) > 1 else "none"
+    same_product = [row for row in rows if not [
+        col for col in _EXTENSION_PRODUCT_COLUMNS
+        if str(row.get(col) or "").strip() != str(product_values.get(col) or "").strip()
+    ]]
+    same_core = [row for row in rows if
+                 str(row.get("pod") or "").strip() == str(product_values.get("pod") or "").strip() and
+                 str(row.get("container_type") or "").strip() == str(product_values.get("container_type") or "").strip()]
+    same_ctype = [row for row in rows
+                  if str(row.get("container_type") or "").strip() == str(product_values.get("container_type") or "").strip()]
+    evidence = candidates or same_product[:12] or same_core[:12] or same_ctype[:12] or [dict(row) for row in rows[:8]]
+    return {"status": status, "publisher_id": publisher_id, "candidates": candidates,
+            "evidence": evidence, "new_from": new_from, "new_to": new_to,
+            "allow_overlap": allow_overlap}
+
+
+def _attach_extension_result(rec: Dict[str, Any], info: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not info:
+        return rec
+    one = dict(rec)
+    info = json.loads(json.dumps(info, ensure_ascii=False, default=str))
+    if info["status"] == "unique":
+        old = info["candidates"][0]
+        price_cn = "海运费USD"
+        one[price_cn] = old.get("price_usd")
+        one["币种"] = old.get("currency") or "USD"
+        one["亏舱费"] = old.get("dead_freight")
+        one["亏舱费币种"] = old.get("dead_freight_currency") or "USD"
+        one["目免"] = old.get("free_days")
+        one["T/T航程"] = old.get("transit_days")
+        marker = "价格沿用自 %s（%s~%s）" % (old.get("entry_id"), old.get("valid_from"), old.get("valid_to"))
+        current_remark = str(one.get("备注") or "").strip()
+        if marker not in current_remark:
+            old_remark = str(old.get("remark") or "").strip()
+            one["备注"] = "；".join(x for x in (marker, old_remark, current_remark) if x)
+    one["_沿用匹配"] = {
+        "status": info["status"], "new_valid_from": info["new_from"], "new_valid_to": info["new_to"],
+        "candidates": [{k: row.get(k) for k in (
+            "entry_id", "content_key", "source_group", "sender", "publisher_id", "carrier", "pol",
+            "pod", "route", "service_name", "destination_terminal", "container_type",
+            "transport_mode", "price_usd", "currency", "dead_freight", "dead_freight_currency",
+            "free_days", "transit_days", "valid_from", "valid_to")} for row in info["evidence"]],
+    }
+    return one
+
+
+def _extension_validation_error(info: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not info or info["status"] == "unique":
+        return None
+    candidates = info.get("evidence") or []
+    if candidates:
+        summary = "；".join(
+            "%s/%s %s→%s %s %s %s" % (row.get("source_group") or "—", row.get("sender") or row.get("publisher_id") or "—",
+            row.get("valid_from") or "—", row.get("valid_to") or "—", row.get("carrier") or "—",
+            row.get("pol") or "—", row.get("pod") or "—") for row in candidates[:8])
+        msg = ("价格沿用%s：需要人工选择上一期价格组。候选：" % ("存在多个匹配" if info["status"] == "ambiguous" else "未唯一定位") ) + summary
+    else:
+        msg = "价格沿用未找到同来源群、航管、船司、起运港和业务航线的上一期价格组"
+    return {"field": "价格沿用", "input": "价格沿用", "msg": msg,
+            "candidates": candidates}
+
+
 def classify_new_or_update(conn: sqlite3.Connection, kind: str, rec: Dict[str, Any],
                            resolved: Dict[str, str], viewer: str = "") -> Tuple[str, Optional[str]]:
     """更新判定（给待审核页展示 + 暂存 target_key）：
     ① 产品身份（承运人+起运+目的+柜型/船名+ETD，【不含原文】）命中某当前生效行 → 更新；
     ② 本条原文带『——引用…——』指向某当前生效行 → 更新（单向）；③ 否则新增。
     身份不含原文：一条转发原文会拆成多柜型/多ETD，用原文当身份会互相误覆盖。"""
+    extension = _extension_candidate(conn, kind, rec, resolved)
+    if extension:
+        if extension["status"] == "unique":
+            return "extension", extension["candidates"][0]["content_key"]
+        return "extension_review", None
     probe = {"pol": resolved.get("起运港", ""), "pod": resolved.get("目的港", ""),
               "carrier": resolved.get("船司", ""),
               "valid_from": rec.get("有效期起"), "valid_to": rec.get("有效期止"),
@@ -1615,6 +2072,91 @@ def classify_new_or_update(conn: sqlite3.Connection, kind: str, rec: Dict[str, A
     _, body, mid = split_quote(rec.get("消息原文"))
     key = find_quoted_target(conn, kind, mid, body, probe.get("container_type", ""), probe, viewer=viewer)
     return ("update", key) if key else ("new", None)
+
+
+def _canonical_duplicate_value(value: Any) -> str:
+    return canon_for_key(str(value if value is not None else "").strip())
+
+
+def _duplicate_compare_columns(kind: str) -> tuple:
+    common = ("valid_from", "valid_to", "price_usd", "currency",
+              "dead_freight", "dead_freight_currency")
+    extra = (("free_days", "transit_days") if kind == "rates"
+             else ("box_qty", "box_desc", "space_type", "transit_days"))
+    return tuple(dict.fromkeys([*IDENTITY_COLS[kind], *common, *extra]))
+
+
+def _active_product_signature(kind: str, rec: Dict[str, Any], resolved: Dict[str, Any]) -> tuple:
+    """Product identity plus business values used to flag unchanged rolling updates."""
+    resolved = resolved or {}
+    probe = {
+        "carrier": resolved.get("船司") or rec.get("船司"),
+        "pol": resolved.get("起运港") or rec.get("起运港"),
+        "pod": resolved.get("目的港") or rec.get("目的港"),
+        "route": resolved.get("航线") or rec.get("航线"),
+        "container_type": norm_ctype(rec.get("柜型")) or rec.get("柜型"),
+        "vessel_voyage": rec.get("船名航次"),
+        "etd": rec.get("船期ETD"),
+        "space_type": rec.get("舱位类型"),
+        "box_qty": rec.get("箱量"),
+        "box_desc": rec.get("箱型箱量"),
+        "transit_days": rec.get("T/T航程"),
+        "valid_from": rec.get("有效期起"),
+        "valid_to": rec.get("有效期止"),
+        "price_usd": rec.get("海运费USD") if kind == "rates" else rec.get("价格USD"),
+        "currency": normalize_currency(rec.get("币种") or DEFAULT_CURRENCY),
+        "dead_freight": rec.get("亏舱费"),
+        "dead_freight_currency": normalize_currency(rec.get("亏舱费币种") or DEFAULT_CURRENCY),
+        "free_days": rec.get("目免"),
+        **{col: rec.get(cn) for cn, col in QUOTE_VARIANT_FIELDS.items()},
+    }
+    return tuple(_canonical_duplicate_value(probe.get(col))
+                 for col in _duplicate_compare_columns(kind))
+
+
+def _active_duplicate_index(conn: sqlite3.Connection, kind: str,
+                            source_group: str, sender: str, sender_id: str = "",
+                            viewer: str = "") -> Dict[tuple, Dict[str, Any]]:
+    """Load one source sender's current products for exact unchanged-update checks."""
+    if not source_group or not sender:
+        return {}
+    table = TABLES[kind]["table"]
+    columns = list(_duplicate_compare_columns(kind))
+    visibility = scope_clause(conn, viewer)
+    visibility = " AND " + visibility if visibility else ""
+    sender_clause = ""
+    args = [kind, DEFAULT_STATUS[kind], source_group, sender]
+    if sender_id:
+        sender_clause = " AND COALESCE(source_sender_id,'')=?"
+        args.append(sender_id)
+    rows = conn.execute(
+        f"SELECT entry_id,content_key,message_time,mid,{','.join(columns)} FROM {table} "
+        "WHERE record_type=? AND status=? AND COALESCE(source_group,'')=? "
+        "AND COALESCE(sender,'')=?" + sender_clause + visibility +
+        " ORDER BY message_time DESC, id DESC", args).fetchall()
+    result: Dict[tuple, Dict[str, Any]] = {}
+    for row in rows:
+        data = dict(row)
+        signature = tuple(_canonical_duplicate_value(data.get(col)) for col in columns)
+        result.setdefault(signature, data)
+    return result
+
+
+def _unchanged_active_duplicate(index: Dict[tuple, Dict[str, Any]], kind: str,
+                                rec: Dict[str, Any], resolved: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return an older current row with the same product and source sender."""
+    current_mid = str(rec.get("消息ID") or "").strip()
+    current_time = str(rec.get("消息时间") or "").strip()
+    if not current_mid or not current_time:
+        return None
+    found = index.get(_active_product_signature(kind, rec, resolved))
+    if not found:
+        return None
+    old_mid = str(found.get("mid") or "").strip()
+    old_time = str(found.get("message_time") or "").strip()
+    if not old_mid or old_mid == current_mid or not old_time or old_time >= current_time:
+        return None
+    return found
 
 
 def push_with_review(conn: sqlite3.Connection, master: "Master", kind: str,
@@ -1635,7 +2177,20 @@ def push_with_review(conn: sqlite3.Connection, master: "Master", kind: str,
     keys: List[str] = []
     src_pairs: List[Dict[str, Any]] = []          # 成功入库行的来源群/发送人，末尾统一登记进字典库
     for rec in records:
+        rec = apply_cutoff_validity(dict(rec))
+        if not rec.get("运输方式") and not rec.get("_运输方式已判定"):
+            rec = dict(rec)
+            rec["运输方式"] = transport_mode_for_record(rec)
+        extension_info = None
+        if kind == "rates" and _PRICE_EXTENSION_INTENT.search(split_quote(rec.get("消息原文"))[0] or ""):
+            probe_validation = validate_record(conn, master, kind, rec)
+            extension_info = _extension_candidate(conn, kind, rec, probe_validation["resolved"])
+            rec = _attach_extension_result(rec, extension_info)
         v = validate_record(conn, master, kind, rec)
+        extension_error = _extension_validation_error(extension_info)
+        if extension_error:
+            v["errors"].append(extension_error)
+            v["ok"] = False
         if not v["ok"]:
             rejected.append({"record": rec, "errors": v["errors"]})
             continue
@@ -1662,6 +2217,8 @@ def push_with_review(conn: sqlite3.Connection, master: "Master", kind: str,
             continue
         rows.extend(expanded_rows)
         for r in rows:
+            if extension_info and extension_info["status"] == "unique":
+                r["supersedes"] = extension_info["candidates"][0]["content_key"]
             hit = _find_current_by_identity(conn, kind, r, viewer=viewer)
             target = hit["content_key"] if (hit and hit["content_key"] != r["content_key"]) else None
             if not target:                                   # 无同原文命中 → 看引用指向哪条旧行（只此单向）
@@ -1695,8 +2252,9 @@ def push_with_review(conn: sqlite3.Connection, master: "Master", kind: str,
 
 # 待审核去重用的产品身份（中文键，和 IDENTITY_COLS 同口径，只是 pending 存的是中文字段）
 _IDENTITY_CN = {
-    "rates": ["船司", "起运港", "目的港", "柜型", "船名航次", "船期ETD", *QUOTE_VARIANT_FIELDS],
-    "space": ["船司", "起运港", "目的港", "柜型", "船名航次", "舱位类型", "船期ETD", *QUOTE_VARIANT_FIELDS],
+    "rates": ["船司", "起运港", "目的港", "航线", "柜型", "船名航次", "船期ETD", "T/T航程", *QUOTE_VARIANT_FIELDS],
+    "space": ["船司", "起运港", "目的港", "航线", "柜型", "船名航次", "舱位类型", "船期ETD",
+              "箱量", "箱型箱量", "T/T航程", *QUOTE_VARIANT_FIELDS],
 }
 
 
@@ -1707,13 +2265,16 @@ def _pending_identity_loose(kind: str, rec: Dict[str, Any]) -> tuple:
     if kind == "group_suggestion":
         return (str(rec.get("港群") or "").strip(),)
     if kind == "rates":
-        return tuple(str(rec.get(c) or "").strip() for c in ("船司", "起运港", "目的港", "柜型", "船名航次", *QUOTE_VARIANT_FIELDS))
-    return tuple(str(rec.get(c) or "").strip() for c in ("船司", "起运港", "目的港", "柜型", "船名航次", "舱位类型", *QUOTE_VARIANT_FIELDS))
+        return tuple(str(rec.get(c) or "").strip() for c in (
+            "船司", "起运港", "目的港", "航线", "柜型", "船名航次", "T/T航程", *QUOTE_VARIANT_FIELDS))
+    return tuple(str(rec.get(c) or "").strip() for c in (
+        "船司", "起运港", "目的港", "航线", "柜型", "船名航次", "舱位类型",
+        "箱量", "箱型箱量", "T/T航程", *QUOTE_VARIANT_FIELDS))
 
 
 # 消息级条款字段：一条报价通常整票只写一次（`Freetime：10days 【HDL USD 25/柜】`），
 # 拆成多档柜型时 LLM 常常只把它挂在第一行 → 表里 F/T 列看着"匹配不到"（2026-09-22 实例 398/399）。
-MSG_LEVEL_FIELDS = ("目免", "T/T航程", "亏舱费")
+MSG_LEVEL_FIELDS = ("目免", "T/T航程", "亏舱费", "亏舱费币种")
 
 
 def inherit_message_fields(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1804,7 +2365,7 @@ def validate_group_suggestion(conn: sqlite3.Connection, rec: Dict[str, Any]) -> 
     name = str(rec.get("港群") or "").strip()
     label = str(rec.get("标签") or "").strip()
     gkind = str(rec.get("类型") or "pod").strip()
-    members = [m.strip() for m in split_list(rec.get("成员")) if m.strip()]
+    members = [m.strip() for m in member_list(rec.get("成员")) if m.strip()]
     if not name:
         errors.append({"field": "港群", "input": "", "msg": "港群名不得为空"})
     if gkind not in ("pol", "pod", "both"):
@@ -1853,7 +2414,26 @@ def stage_pending(conn: sqlite3.Connection, master: "Master", kind: str,
     awaiting_win: Dict[tuple, List[tuple]] = {}   # 无ETD产品身份 → [(id, 有效期起, 有效期止)]：窗口归并用
     awaiting_dates: Dict[int, tuple] = {}
     awaiting_payloads: Dict[int, dict] = {}
+    quoted_quote_cache: Dict[str, bool] = {}
+    active_duplicate_cache: Dict[tuple, Dict[tuple, Dict[str, Any]]] = {}
+    approved_source_products: Dict[tuple, int] = {}
     audited_ids = set()
+    if source_scope and preserved_ids is not None:
+        message_ids = sorted({message_id for _, message_id in source_scope})
+        marks = ",".join("?" for _ in message_ids)
+        approved_mid = _normalized_message_id_sql("json_extract(p.payload,'$.消息ID')")
+        for row in conn.execute(
+                "SELECT p.id,p.payload,p.resolved FROM pending_records p "
+                f"WHERE p.kind=? AND p.review_status='approved' AND {approved_mid} IN ({marks})",
+                [kind, *message_ids]):
+            payload = json.loads(row["payload"] or "{}")
+            source_key = (str(payload.get("来源群") or "").strip(),
+                          str(payload.get("消息ID") or "").strip())
+            if source_key not in source_scope:
+                continue
+            payload.update(json.loads(row["resolved"] or "{}"))
+            approved_source_products[(source_key[0], source_key[1],
+                                      duplicate_match_fingerprint(kind, payload))] = row["id"]
     visibility = scope_clause(conn, viewer, "json_extract(p.payload,'$.来源群')", "json_extract(p.payload,'$.航线')")
     visibility = " AND " + visibility if visibility else ""
     for r in conn.execute("SELECT id,payload,edit_log FROM pending_records p WHERE kind=? AND review_status='awaiting'" + visibility, (kind,)):
@@ -1894,6 +2474,15 @@ def stage_pending(conn: sqlite3.Connection, master: "Master", kind: str,
             ids.append(cur.lastrowid)
             awaiting_idx.setdefault(ik, []).append(cur.lastrowid)
             continue
+        extension_info = None
+        rec = apply_cutoff_validity(dict(rec))
+        if not rec.get("运输方式") and not rec.get("_运输方式已判定"):
+            rec = dict(rec)
+            rec["运输方式"] = transport_mode_for_record(rec)
+        if kind == "rates" and _PRICE_EXTENSION_INTENT.search(split_quote(rec.get("消息原文"))[0] or ""):
+            probe_validation = validate_record(conn, master, kind, rec)
+            extension_info = _extension_candidate(conn, kind, rec, probe_validation["resolved"])
+            rec = _attach_extension_result(rec, extension_info)
         src = {"来源群": rec.get("来源群"), "发送人": rec.get("发送人"),
                "消息ID": rec.get("消息ID"), "消息原文": rec.get("消息原文")}
         exp = master.expand_cn(rec, conn=conn, allow_carrier_add=True, src=src)
@@ -1918,6 +2507,22 @@ def stage_pending(conn: sqlite3.Connection, master: "Master", kind: str,
         for one in exp:
             if preserve_existing_source_rows:
                 one.update(validate_record(conn, master, kind, one).get("resolved") or {})
+            approved_key = (
+                str(one.get("来源群") or "").strip(),
+                str(one.get("消息ID") or "").strip(),
+                duplicate_match_fingerprint(kind, one),
+            )
+            approved_id = approved_source_products.get(approved_key)
+            if approved_id is not None:
+                if preserved_ids is not None and approved_id not in preserved_ids:
+                    preserved_ids.append(approved_id)
+                continue
+            current_body, quoted_body, quoted_mid = split_quote(one.get("消息原文"))
+            if quoted_mid and quoted_mid not in quoted_quote_cache:
+                quoted_quote_cache[quoted_mid] = _quoted_message_has_quote(conn, quoted_mid, kind)
+            duplicate_review = (DUPLICATE_REVIEW_TEST and bool(quoted_mid)
+                                and quoted_quote_cache[quoted_mid]
+                                and not _current_body_has_explicit_price(current_body))
             ik = scoped_identity(one)
             vf, vt = str(one.get("有效期起") or "").strip(), str(one.get("有效期止") or "").strip()
             etd = str(one.get("船期ETD") or "").strip()
@@ -1947,6 +2552,9 @@ def stage_pending(conn: sqlite3.Connection, master: "Master", kind: str,
                 if not _windows_overlap(vf, vt, of, ot):
                     continue
                 loose_matches.append((old, of, ot, old_etd))
+            if duplicate_review:
+                exact_matches = []
+                loose_matches = []
             if preserve_existing_source_rows:
                 expected_fingerprint = duplicate_match_fingerprint(kind, one)
                 def covered(old):
@@ -1978,7 +2586,47 @@ def stage_pending(conn: sqlite3.Connection, master: "Master", kind: str,
                 if old in ids:
                     ids.remove(old)
             v = validate_record(conn, master, kind, one)
+            extension_error = _extension_validation_error(extension_info)
+            if extension_error:
+                v["errors"].append(extension_error)
+                v["ok"] = False
             action, target = classify_new_or_update(conn, kind, one, v["resolved"], viewer=viewer)
+            if extension_info:
+                action = "extension" if extension_info["status"] == "unique" else "extension_review"
+                target = extension_info["candidates"][0]["content_key"] if action == "extension" else None
+            unchanged = None
+            if DUPLICATE_REVIEW_TEST and not duplicate_review:
+                source_group = str(one.get("来源群") or "").strip()
+                sender = str(one.get("发送人") or "").strip()
+                sender_id = str(one.get("发送人ID") or one.get("发送人OpenID") or "").strip()
+                cache_key = (kind, source_group, sender)
+                if sender_id:
+                    cache_key = (*cache_key, sender_id)
+                if cache_key not in active_duplicate_cache:
+                    active_duplicate_cache[cache_key] = _active_duplicate_index(
+                        conn, kind, source_group, sender, sender_id=sender_id, viewer=viewer)
+                unchanged = _unchanged_active_duplicate(
+                    active_duplicate_cache[cache_key], kind, one, v["resolved"])
+            if duplicate_review:
+                action = "duplicate_review"
+                target = target or quoted_mid
+                one["_重复标记"] = "疑似重复"
+                one["_重复目标"] = str(target or "")
+                one["_重复原因"] = "当前消息引用了已有报价，测试期不自动合并、更新或放行；请人工确认是否重复"
+            elif unchanged:
+                action = "duplicate_review"
+                target = str(unchanged.get("content_key") or "")
+                source_mid = str(unchanged.get("mid") or "")
+                source_time = str(unchanged.get("message_time") or "")
+                one["_重复标记"] = "疑似沿用"
+                one["_重复类型"] = "沿用"
+                one["_重复目标"] = target
+                one["_重复来源消息ID"] = source_mid
+                one["_重复来源时间"] = source_time
+                one["_重复原因"] = (
+                    "与当前有效条目完全相同（%s%s），疑似滚动更新沿用；"
+                    "本轮仅标记，不自动合并、更新、删除或放行" %
+                    (source_mid or "旧条目", " / " + source_time if source_time else ""))
             pending_entry_id = new_entry_id()
             cur = conn.execute(
                 "INSERT INTO pending_records(entry_id,kind,payload,origin,resolved,action,target_key,"
@@ -2145,6 +2793,7 @@ def _pending_row(r: Optional[sqlite3.Row]) -> Optional[Dict[str, Any]]:
 
 GRP_KEY_SQL = ("COALESCE(NULLIF(TRIM(json_extract({t}.payload,'$.消息ID')),''), 'row-'||{t}.id)")
 PENDING_BULK_SOURCE_CHUNK = 500
+MESSAGE_ID_PREFIX_UPPER = "\U0010FFFF"
 # 半连接而非相关子查询：后者会让外层每一行都全表重扫一遍（354 行实测 770ms/次，列表要跑两次）。
 # 键值必须非 NULL（COALESCE 兜成 row-<id>），否则 "NOT (NULL IN ...)" 是 unknown，
 # 没带消息ID 的通过行会被整条挤出「已通过」页签。
@@ -2173,6 +2822,8 @@ def _bulk_pending_where(conn, kind: str = "", viewer: str = "",
     frag, args = _pending_where("awaiting", kind, "passed", conn=conn, viewer=viewer,
                                 entry_id=entry_id, message_id=message_id, id_query=id_query)
     bad = "COALESCE(p2.check_status,'') != 'passed'"
+    # Partial/edited labels are review context, not release verdicts. The
+    # whole-source gate depends only on every sibling still being passed.
     sibling_scope = scope_clause(conn, viewer, "json_extract(p2.payload,'$.来源群')",
                                 "json_extract(p2.payload,'$.航线')") if viewer else ""
     if sibling_scope:
@@ -2180,7 +2831,60 @@ def _bulk_pending_where(conn, kind: str = "", viewer: str = "",
     blocked = (_pending_source_key_sql("p") + " IN (SELECT " + _pending_source_key_sql("p2")
                + " FROM pending_records p2 WHERE p2.review_status='awaiting'"
                  " AND p2.kind IN ('rates','space') AND (" + bad + "))")
-    return frag + " AND p.kind IN ('rates','space') AND " + ("NOT " if eligible else "") + blocked, args
+    gate = frag + " AND p.kind IN ('rates','space') AND " + ("NOT " if eligible else "") + blocked
+    return gate, args
+
+
+def _formal_version_entry_ids(conn, value: str, max_depth: int = 50) -> List[str]:
+    """Map a formal record ID/content key back through supersedes to review IDs."""
+    if conn is None or not value:
+        return []
+    seeds = conn.execute(
+        "SELECT entry_id,content_key,supersedes FROM freight_items "
+        "WHERE entry_id=? OR content_key=?", (value, value)
+    ).fetchall()
+    if not seeds:
+        return []
+    queue = list(seeds)
+    seen_keys, found = set(), set()
+    for _ in range(max_depth + 1):
+        if not queue:
+            break
+        row = queue.pop(0)
+        key = str(row["content_key"] or "")
+        if key and key in seen_keys:
+            continue
+        if key:
+            seen_keys.add(key)
+        if row["entry_id"]:
+            found.add(str(row["entry_id"]))
+        previous = str(row["supersedes"] or "").strip()
+        if previous:
+            parent = conn.execute(
+                "SELECT entry_id,content_key,supersedes FROM freight_items WHERE content_key=?",
+                (previous,),
+            ).fetchone()
+            if parent:
+                queue.append(parent)
+    return sorted(found)
+
+
+def _pending_exact_identity(raw_query: str, value: str) -> str:
+    """Return the indexed identity class for an explicitly searched record."""
+    raw = str(raw_query or "").strip()
+    if not value:
+        return ""
+    if raw.isdigit():
+        return "row"
+    if raw.startswith(("条目:", "条目：")):
+        return "entry"
+    if value.startswith("frt_") or re.fullmatch(r"[0-9a-f]{32,64}", value, re.I):
+        return "entry"
+    if raw.startswith(("组:", "组：", "消息:", "消息：")):
+        return "message"
+    if raw.lower().startswith("msg") and ("//" in raw or raw.endswith("==")):
+        return "message"
+    return ""
 
 
 def _pending_where(status: str = "awaiting", kind: str = "",
@@ -2198,16 +2902,90 @@ def _pending_where(status: str = "awaiting", kind: str = "",
     if entry_id:
         where.append("entry_id = ?"); args.append(entry_id.strip())
     message_column = _normalized_message_id_sql("json_extract(p.payload,'$.消息ID')")
+    repeat_target_column = _normalized_message_id_sql("json_extract(p.payload,'$._重复目标')")
     if message_id:
         value = normalize_identity_query(message_id)
-        where.append(message_column + " = ?" if value else "1=0")
-        if value:
-            args.append(value)
-    if id_query:
-        value = normalize_identity_query(id_query)
-        where.append("(entry_id = ? OR " + message_column + " = ?)" if value else "1=0")
+        where.append("(" + message_column + " = ? OR " + repeat_target_column + " = ?)" if value else "1=0")
         if value:
             args.extend([value, value])
+    if id_query:
+        raw_query = str(id_query or "").strip()
+        value = normalize_identity_query(id_query)
+        clauses, clause_args = [], []
+        exact_clauses, exact_args = [], []
+        identity_kind = _pending_exact_identity(raw_query, value)
+        exact_match = bool(identity_kind)
+        status_filter = "" if status == "all" else "review_status = ? AND "
+        status_args = () if status == "all" else (status,)
+
+        if identity_kind == "row":
+            exact_clauses.append("p.id = ?")
+            exact_args.append(int(raw_query))
+        elif identity_kind == "entry":
+            exact_clauses.append("entry_id = ?")
+            exact_args.append(value)
+        elif identity_kind == "message":
+            exact_clauses.extend([
+                "LOWER(" + message_column + ") = LOWER(?)",
+                "LOWER(" + repeat_target_column + ") = LOWER(?)",
+            ])
+            exact_args.extend([value, value])
+        elif value:
+            exact_clauses.extend([
+                "entry_id = ?",
+                "LOWER(" + message_column + ") = LOWER(?)",
+                "LOWER(" + repeat_target_column + ") = LOWER(?)",
+            ])
+            exact_args.extend([value, value, value])
+
+        if conn and value and not identity_kind:
+            exact_match = bool(conn.execute(
+                "SELECT 1 FROM pending_records p WHERE " + status_filter
+                + "LOWER(" + message_column + ") = LOWER(?) LIMIT 1",
+                (*status_args, value),
+            ).fetchone())
+
+        related_ids = []
+        if conn and identity_kind == "entry" and value:
+            pending_entry = conn.execute(
+                "SELECT 1 FROM pending_records p WHERE " + status_filter + "entry_id = ? LIMIT 1",
+                (*status_args, value),
+            ).fetchone()
+            if not pending_entry:
+                related_ids = [item for item in _formal_version_entry_ids(conn, value) if item != value]
+        if related_ids:
+            exact_clauses.append("entry_id IN (" + ",".join("?" for _ in related_ids) + ")")
+            exact_args.extend(related_ids)
+        clauses.extend(exact_clauses)
+        clause_args.extend(exact_args)
+        prefix_search = False
+        partial = search_text(value).casefold()
+        if not exact_match and len(partial) >= 3 and re.fullmatch(r"[a-z0-9+/=_.:-]+", partial):
+            lower_message = "LOWER(" + message_column + ")"
+            # Message IDs are ASCII. The Unicode upper sentinel sorts after
+            # every allowed ID suffix character. Cover both padded msg//... and legacy compact msg...
+            # identifiers without falling back to a full-table LIKE scan.
+            prefixes = [partial]
+            if not partial.startswith("msg"):
+                prefixes.append("msg" + partial)
+            prefix_clauses = [
+                "(" + lower_message + " >= ? AND " + lower_message + " < ?)"
+                for _ in prefixes
+            ]
+            prefix_args = [item for prefix in prefixes for item in (prefix, prefix + MESSAGE_ID_PREFIX_UPPER)]
+            clauses.extend(prefix_clauses)
+            clause_args.extend(prefix_args)
+            prefix_search = True
+        text = search_text(id_query).casefold()
+        if text and not exact_match and not prefix_search:
+            escaped = text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            pattern = f"%{escaped}%"
+            source_text = "LOWER(COALESCE(json_extract(p.payload,'$.来源群'),''))"
+            sender_text = "LOWER(COALESCE(json_extract(p.payload,'$.发送人'),''))"
+            clauses.extend([source_text + " LIKE ? ESCAPE '!'", sender_text + " LIKE ? ESCAPE '!'"])
+            clause_args.extend([pattern, pattern])
+        where.append("(" + " OR ".join(clauses) + ")" if clauses else "1=0")
+        args.extend(clause_args)
     if kind in ("rates", "space", GSUG_KIND):
         where.append("kind = ?"); args.append(kind)
     if check == "failed":
@@ -2277,34 +3055,47 @@ def list_pending_sources(conn: sqlite3.Connection, status: str = "awaiting", kin
                                                  message_id=message_id, id_query=id_query, conn=conn, viewer=viewer)
         wanted = {r[0] for r in conn.execute(
             "SELECT DISTINCT " + source_column + " FROM pending_records p " + selected, selected_args)}
-    groups: Dict[str, Dict[str, int]] = {}
-    for row in conn.execute("SELECT p.id," + source_column + " AS source_key,p.check_status "
-                            "FROM pending_records p " + scope, scope_args):
-        key = row["source_key"]
-        if wanted is not None and key not in wanted:
-            continue
-        group = groups.setdefault(key, {"total": 0, "bad": 0, "last_id": 0})
-        group["total"] += 1
-        group["bad"] += int(row["check_status"] != "passed")
-        group["last_id"] = max(group["last_id"], row["id"])
-    keys = [key for key, group in groups.items()
-            if (check != "failed" or group["bad"] > 0)
-            and (check != "passed" or group["bad"] == 0)]
-    keys.sort(key=lambda key: (groups[key]["bad"] > 0, groups[key]["last_id"]), reverse=True)
+    if wanted is not None:
+        if not wanted:
+            return {"ok": True, "total": 0, "record_total": 0,
+                    "pagination_unit": "groups", "rows": []}
+        source_filter = source_column + " IN (" + ",".join("?" for _ in wanted) + ")"
+        scope = scope + (" AND " if scope else "WHERE ") + source_filter
+        scope_args = [*scope_args, *sorted(wanted)]
+    having = []
+    if check == "failed":
+        having.append("SUM(CASE WHEN p.check_status != 'passed' THEN 1 ELSE 0 END) > 0")
+    elif check == "passed":
+        having.append("SUM(CASE WHEN p.check_status != 'passed' THEN 1 ELSE 0 END) = 0")
+    grouped_sql = (
+        "SELECT " + source_column + " AS source_key, COUNT(*) AS total, "
+        "SUM(CASE WHEN p.check_status != 'passed' THEN 1 ELSE 0 END) AS bad, "
+        "MAX(p.id) AS last_id FROM pending_records p " + scope +
+        " GROUP BY source_key" + (" HAVING " + " AND ".join(having) if having else "")
+    )
+    summary = conn.execute(
+        "SELECT COUNT(*) AS total_groups, COALESCE(SUM(total),0) AS record_total "
+        "FROM (" + grouped_sql + ") AS grouped", scope_args).fetchone()
     page_size = max(1, min(limit, PENDING_SOURCE_MAX_GROUPS))
-    page_keys = keys[max(0, offset):max(0, offset) + page_size]
+    page_groups = conn.execute(
+        "SELECT source_key,total,bad,last_id FROM (" + grouped_sql + ") AS grouped "
+        "ORDER BY (CASE WHEN bad > 0 THEN 1 ELSE 0 END) DESC, last_id DESC LIMIT ? OFFSET ?",
+        [*scope_args, page_size, max(0, offset)]).fetchall()
+    page_keys = [row["source_key"] for row in page_groups]
     out = []
     if page_keys:
         extra = source_column + " IN (" + ",".join("?" for _ in page_keys) + ")"
         frag = scope + (" AND " if scope else "WHERE ") + extra
         rows = conn.execute("SELECT p.*," + source_column + " AS source_key FROM pending_records p "
                             + frag + " ORDER BY p.id DESC", [*scope_args, *page_keys]).fetchall()
+        group_stats_by_key = {row["source_key"]: row for row in page_groups}
         for row in rows:
             result = _pending_row(row)
-            group = groups[row["source_key"]]
-            result["group"] = {"total": group["total"], "bad": group["bad"]}
+            group = group_stats_by_key[row["source_key"]]
+            result["group"] = {"total": int(group["total"]), "bad": int(group["bad"])}
             out.append(result)
-    return {"ok": True, "total": len(keys), "record_total": sum(groups[key]["total"] for key in keys),
+    return {"ok": True, "total": int(summary["total_groups"] or 0),
+            "record_total": int(summary["record_total"] or 0),
             "pagination_unit": "groups", "rows": out}
 
 
@@ -2340,7 +3131,7 @@ def list_pending(conn: sqlite3.Connection, status: str = "awaiting", kind: str =
 # 设计：按 (消息ID, 船司, 起运港, 目的港, 船期ETD) 把同组窄行聚成一行，
 # 柜型并排进 cab dict；每个柜型格带自己的 pending id，编辑/放行锚到格。
 # 与 query_grouped 的聚合键一致，保证待审核页和销售端长得一样。
-CTYPE_UI_ORDER = ("20GP", "40HQ/HC", "40NOR", "45HQ/HC")
+CTYPE_UI_ORDER = ("20GP", "40HQ/HC", "40GP", "40NOR", "45HQ/HC")
 
 
 def _pending_group_key(p: Dict[str, Any], kind: str) -> tuple:
@@ -2388,6 +3179,7 @@ def list_pending_grouped(conn: sqlite3.Connection, status: str = "awaiting", kin
                     "备注": p.get("备注") or "",
                     "图片名": p.get("图片名") or p.get("运价图片") or "",
                     "航线": p.get("航线") or "",
+                    "价格分类": p.get("价格分类") or "",
                 },
                 "cab": {},
             }
@@ -2400,11 +3192,11 @@ def list_pending_grouped(conn: sqlite3.Connection, status: str = "awaiting", kin
             "check_status": d["check_status"],
             "errors": d.get("errors") or [],
         }
-    # 固定柜型位序：20GP → 40HQ/HC → 40NOR → 45HQ/HC，缺的不出现（前端留空）
+    # 固定柜型位序：20GP → 40HQ/HC → 40GP → 40NOR → 45HQ/HC，缺的不出现（前端留空）
     glist = []
     for g in gmap.values():
         ordered = {ct: g["cab"][ct] for ct in CTYPE_UI_ORDER if ct in g["cab"]}
-        # 兜底：识别出的非四档柜型也带上（不应出现，但不丢）
+        # 兜底：识别出的非五档柜型也带上（不应出现，但不丢）
         for ct, v in g["cab"].items():
             if ct not in ordered:
                 ordered[ct] = v
@@ -2616,12 +3408,12 @@ def approve_pending(conn: sqlite3.Connection, master: "Master", pid: int,
         cur_g = conn.execute("SELECT label,members,specials,kind FROM port_groups WHERE name=?",
                              (pl["港群"],)).fetchone()
         cur_g = dict(cur_g) if cur_g else {}
-        merged = list(split_list(cur_g.get("members")))
+        merged = list(member_list(cur_g.get("members")))
         added = [m for m in v["resolved"]["成员"].split(",") if m and m not in merged]
         merged += added
         res = master_save(conn, "port_groups", {
             "name": pl["港群"], "label": (cur_g or {}).get("label") or pl.get("标签") or "",
-            "members": ",".join(merged), "specials": (cur_g or {}).get("specials") or "",
+            "members": "|".join(merged), "specials": (cur_g or {}).get("specials") or "",
             "kind": (cur_g or {}).get("kind") or v["resolved"]["类型"],
             "note": "候选放行自 %s（%s）" % (pl.get("来源群") or "", pl.get("消息ID") or "")})
         conn.execute("UPDATE pending_records SET review_status='approved', final_key=?, "
@@ -2728,21 +3520,25 @@ def _observe_from_diffs(conn: sqlite3.Connection, final_payload: Dict[str, Any],
     return 0
 
 
-def _load_pending_source_rows(conn: sqlite3.Connection, keys: Iterable[str]) -> Dict[str, List[Any]]:
+def _load_pending_source_rows(conn: sqlite3.Connection, keys: Iterable[str], *,
+                              for_update: bool = False,
+                              full_rows: bool = False) -> Dict[str, List[Any]]:
     """Load all siblings for bulk candidates in one bounded set of queries."""
     unique_keys = list(dict.fromkeys(str(key) for key in keys if key is not None))
     if not unique_keys:
         return {}
     source = _pending_source_key_sql("p")
+    columns = "p.*" if full_rows else "p.id,p.kind,p.check_status,p.payload"
+    lock = " FOR UPDATE" if for_update and getattr(conn, "engine", "sqlite") == "postgres" else ""
     grouped: Dict[str, List[Any]] = {}
     for start in range(0, len(unique_keys), PENDING_BULK_SOURCE_CHUNK):
         chunk = unique_keys[start:start + PENDING_BULK_SOURCE_CHUNK]
         placeholders = ",".join("?" for _ in chunk)
         rows = conn.execute(
-            "SELECT p.id,p.kind,p.check_status,p.payload," + source + " AS source_key "
+            "SELECT " + columns + "," + source + " AS source_key "
             "FROM pending_records p WHERE p.review_status='awaiting' "
             "AND p.kind IN ('rates','space') AND " + source + " IN (" + placeholders + ") "
-            "ORDER BY p.id", chunk).fetchall()
+            "ORDER BY p.id" + lock, chunk).fetchall()
         for row in rows:
             grouped.setdefault(row["source_key"], []).append(row)
     return grouped
@@ -2751,42 +3547,42 @@ def _load_pending_source_rows(conn: sqlite3.Connection, keys: Iterable[str]) -> 
 def approve_all_pending(conn: sqlite3.Connection, master: "Master", kind: str = "",
                         reviewed_by: str = "", viewer: str = "") -> PendingBulkApprovalResult:
     """Release only wholly passed source messages, atomically per source."""
+    savepoint = "pending_bulk_group"
     frag, args = _bulk_pending_where(conn, kind, viewer)
     source = _pending_source_key_sql("p")
     groups: Dict[str, List[int]] = {}
     for row in conn.execute("SELECT p.id," + source + " AS source_key FROM pending_records p "
                             + frag + " ORDER BY p.id", args):
         groups.setdefault(row["source_key"], []).append(row["id"])
-    conn.commit()
-    prefetched = _load_pending_source_rows(conn, groups)
-    conn.commit()
+    if not groups:
+        conn.commit()
+        held_where, held_args = _bulk_pending_where(conn, kind, viewer, eligible=False)
+        held = conn.execute("SELECT COUNT(*) FROM pending_records p " + held_where,
+                            held_args).fetchone()[0]
+        return {"ok": True, "total": 0, "approved": 0, "approved_groups": 0,
+                "approved_ids": [], "skipped": [], "remaining_passed": 0, "held_by_group": held}
+    if getattr(conn, "engine", "sqlite") == "sqlite":
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+    prefetched = _load_pending_source_rows(conn, groups, for_update=True, full_rows=True)
     approved, approved_groups, approved_ids, skipped = 0, 0, [], []
-    for key, ids in groups.items():
-        loaded = prefetched.get(key, [])
-        target_ids = {r["id"] for r in loaded
-                      if kind not in ("rates", "space") or r["kind"] == kind}
-        if target_ids != set(ids) or any(r["check_status"] != "passed" for r in loaded):
-            reason = "同组仍有未过项；整组未批量放行"
-            skipped.extend({"id": pid, "msg": reason} for pid in ids)
-            continue
-        try:
-            lock = " FOR UPDATE" if getattr(conn, "engine", "sqlite") == "postgres" else ""
-            if not lock:
-                conn.execute("BEGIN IMMEDIATE")
-            rows = conn.execute("SELECT p.* FROM pending_records p"
-                                " WHERE p.review_status='awaiting' AND p.kind IN ('rates','space')"
-                                " AND " + source + "=? ORDER BY p.id" + lock, (key,)).fetchall()
-            target_ids = {r["id"] for r in rows if kind not in ("rates", "space") or r["kind"] == kind}
-            if target_ids != set(ids) or any(r["check_status"] != "passed" for r in rows):
-                conn.rollback()
+    source_pairs: List[Dict[str, Any]] = []
+    canonical_ids: Dict[str, Any] = {}
+    try:
+        for key, ids in groups.items():
+            loaded = prefetched.get(key, [])
+            target_ids = {r["id"] for r in loaded
+                          if kind not in ("rates", "space") or r["kind"] == kind}
+            if target_ids != set(ids) or any(r["check_status"] != "passed" for r in loaded):
                 reason = "同组仍有未过项；整组未批量放行"
                 skipped.extend({"id": pid, "msg": reason} for pid in ids)
                 continue
-            by_id = {r["id"]: r for r in rows}
-            publisher_ids = {r["publisher_id"] for r in rows if r["publisher_id"]}
-            canonical_ids = {raw: canonical_publisher(conn, raw) for raw in publisher_ids}
-            source_pairs = []
+            by_id = {r["id"]: r for r in loaded}
+            for raw in {r["publisher_id"] for r in loaded if r["publisher_id"]} - canonical_ids.keys():
+                canonical_ids[raw] = canonical_publisher(conn, raw)
             failed = None
+            group_pairs: List[Dict[str, Any]] = []
+            conn.execute("SAVEPOINT " + savepoint)
             for pid in ids:
                 result = approve_pending(conn, master, pid, reviewed_by or "一键放行",
                                          viewer=viewer, commit=False, register_sources=False,
@@ -2796,27 +3592,29 @@ def approve_all_pending(conn: sqlite3.Connection, master: "Master", kind: str = 
                     failed = (pid, result)
                     break
                 payload = json.loads(by_id[pid]["payload"] or "{}")
-                source_pairs.append({"来源群": payload.get("来源群") or payload.get("source_group"),
-                                     "发送人": payload.get("发送人") or payload.get("sender")})
+                group_pairs.append({"来源群": payload.get("来源群") or payload.get("source_group"),
+                                    "发送人": payload.get("发送人") or payload.get("sender")})
             if failed:
-                conn.rollback()
+                conn.execute("ROLLBACK TO SAVEPOINT " + savepoint)
+                conn.execute("RELEASE SAVEPOINT " + savepoint)
                 pid, result = failed
                 if result.get("errors"):
                     conn.execute("UPDATE pending_records SET check_status='failed', errors=?"
                                  " WHERE id=? AND review_status='awaiting'",
                                  (json.dumps(result["errors"], ensure_ascii=False), pid))
-                    conn.commit()
                 reason = "整组未放行：" + str(result.get("error") or "放行失败")
                 skipped.extend({"id": item, "msg": reason} for item in ids)
                 continue
-            _register_pairs(conn, source_pairs, commit=False)
-            conn.commit()
+            conn.execute("RELEASE SAVEPOINT " + savepoint)
+            source_pairs.extend(group_pairs)
             approved += len(ids)
             approved_groups += 1
             approved_ids.extend(ids)
-        except Exception:
-            conn.rollback()
-            raise
+        _register_pairs(conn, source_pairs, commit=False)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     eligible_where, eligible_args = _bulk_pending_where(conn, kind, viewer)
     held_where, held_args = _bulk_pending_where(conn, kind, viewer, eligible=False)
     remaining = conn.execute("SELECT COUNT(*) FROM pending_records p " + eligible_where,
@@ -2843,7 +3641,7 @@ def _strict_rejects(patch: Dict[str, Any], orig: Dict[str, Any],
         if f not in STRICT_KEEP_FIELDS or f not in patch:
             continue
         typed = patch.get(f)
-        if typed is None or str(orig.get(f, "")) == str(typed):
+        if typed is None or not str(typed).strip() or str(orig.get(f, "")) == str(typed):
             continue
         out.append({"field": f, "input": typed, "kept": orig.get(f) or "",
                     "msg": str(e.get("msg") or "")})
@@ -2896,9 +3694,55 @@ def update_pending(conn: sqlite3.Connection, master: "Master", pid: int,
     orig = dict(base)
     if any(key in fields and fields[key] != base.get(key) for key in SOURCE_FIELDS):
         return {"ok": False, "error": "钉钉来源标识不可编辑，请在账号报价身份页绑定归属"}
-    patch = {k: val for k, val in (fields or {}).items() if val is not None}
+    clear_partial = bool((fields or {}).get("_清除部分解析标记"))
+    removed_partial_meta: List[str] = []
+    if clear_partial:
+        for key in ("partial_review", "partial_stage", "partial_reasons",
+                    "partial_completed_stages", "partial_products_identified",
+                    "partial_candidates_excluded", "partial_product_status",
+                    "message_partial_review", "message_partial_stage",
+                    "message_partial_reasons", "message_partial_completed_stages",
+                    "message_partial_products_identified",
+                    "message_partial_candidates_excluded"):
+            if key in base:
+                removed_partial_meta.append(key)
+                base.pop(key)
+            orig.pop(key, None)
+    selection_key = str((fields or {}).get("_沿用选择") or "").strip()
+    cancel_selection = bool((fields or {}).get("_取消沿用"))
+    removed_extension_meta: List[tuple[str, Any]] = []
+    if not PRICE_EXTENSION_ENABLED:
+        # 功能停用后，历史 payload 仍可能带候选卡片；任何一次编辑都顺手清掉，
+        # 避免页面继续出现“选为上一期/取消沿用”的入口。
+        for key in ("_沿用匹配", "_沿用选择", "_沿用选择前"):
+            if key in base:
+                removed_extension_meta.append((key, base.pop(key)))
+            orig.pop(key, None)
+        selection_key = ""
+        cancel_selection = False
+    patch = {k: val for k, val in (fields or {}).items()
+             if val is not None and k not in ("_沿用选择", "_取消沿用", "_清除部分解析标记")}
+    if selection_key:
+        copy_fields = ("海运费USD", "价格USD", "币种", "亏舱费", "亏舱费币种", "目免", "T/T航程", "备注")
+        probe = dict(base)
+        probe["_沿用选择前"] = {key: base.get(key) for key in copy_fields}
+        probe["_沿用选择"] = {"content_key": selection_key}
+        probe_check = validate_record(conn, master, kind, probe)
+        info = _extension_candidate(conn, kind, probe, probe_check["resolved"])
+        if not info or info["status"] != "unique":
+            return {"ok": False, "error": "所选记录不能作为这条的上一期价格"}
+        base = _attach_extension_result(probe, info)
+    elif cancel_selection:
+        restore = base.get("_沿用选择前") if isinstance(base.get("_沿用选择前"), dict) else {}
+        base.update(restore)
+        for key in ("_沿用选择", "_沿用选择前", "_沿用匹配"):
+            base.pop(key, None)
+        probe_check = validate_record(conn, master, kind, base)
+        info = _extension_candidate(conn, kind, base, probe_check["resolved"])
+        base = _attach_extension_result(base, info)
     trial = dict(base)
     trial.update(patch)
+    trial = apply_cutoff_validity(trial)
     v = validate_record(conn, master, kind, trial)
     rejected = [] if preserve_unresolved else _strict_rejects(patch, orig, v)
     if rejected:                      # 回退强匹配字段后复算：这一条其余的改动仍然要落库
@@ -2906,6 +3750,7 @@ def update_pending(conn: sqlite3.Connection, master: "Master", pid: int,
         patch = {k: val for k, val in patch.items() if k not in keep}
         trial = dict(base)
         trial.update(patch)
+        trial = apply_cutoff_validity(trial)
         v = validate_record(conn, master, kind, trial)
     # P0 审计：按最终真正写入的 patch 算字段级 diff（被回退的不算改动、不留痕）
     edits: List[Dict[str, Any]] = []
@@ -2914,14 +3759,34 @@ def update_pending(conn: sqlite3.Connection, master: "Master", pid: int,
             edits.append({"ts": now_cn(), "actor": actor or "unknown", "action": "update",
                           "field": k, "old": orig.get(k), "new": val,
                           **({"sync_from": sync_from} if sync_from else {})})
+    for key, old in removed_extension_meta:
+        edits.append({"ts": now_cn(), "actor": actor or "unknown", "action": "update",
+                      "field": key, "old": old, "new": None})
+    for key in removed_partial_meta:
+        edits.append({"ts": now_cn(), "actor": actor or "unknown", "action": "update",
+                      "field": key, "old": True, "new": False})
+    if selection_key:
+        selected_entry = ((base.get("_沿用匹配") or {}).get("candidates") or [{}])[0].get("entry_id") or selection_key
+        edits.append({"ts": now_cn(), "actor": actor or "unknown", "action": "update",
+                      "field": "沿用上一期", "old": "", "new": selected_entry})
+    if cancel_selection:
+        old_selection = orig.get("_沿用选择") if isinstance(orig.get("_沿用选择"), dict) else {}
+        edits.append({"ts": now_cn(), "actor": actor or "unknown", "action": "update",
+                      "field": "沿用上一期", "old": old_selection.get("content_key", ""), "new": ""})
     if kind != row["kind"]:
         edits.append({"ts": now_cn(), "actor": actor or "unknown", "action": "update",
                       "field": "kind", "old": row["kind"], "new": kind})
     rec = trial
     action, target = classify_new_or_update(conn, kind, rec, v["resolved"])
+    if cancel_selection:
+        action, target = "extension_review", None
+        v["ok"] = False
+        v["errors"].append({"field": "价格沿用", "input": "取消沿用",
+                            "msg": "已取消上一期选择，请重新选择价格组"})
     # Refresh the route hint only; preserve unrelated batch coverage warnings.
+    hidden_warning_fields = {"航线归属"} | ({"港口覆盖率"} if clear_partial else set())
     warnings = [warning for warning in json.loads(row["warnings"] or "[]")
-                if not isinstance(warning, dict) or warning.get("field") != "航线归属"]
+                if not isinstance(warning, dict) or warning.get("field") not in hidden_warning_fields]
     warnings.extend(v["warnings"])
     conn.execute(
         "UPDATE pending_records SET kind=?, payload=?, resolved=?, action=?, target_key=?, "
@@ -3076,8 +3941,6 @@ def sync_pending_field(conn: sqlite3.Connection, master: "Master", field: str,
     identity = _sync_source_identity(anchor)
     new = str(new or "").strip()
     patch = _sync_payload_fields(field, new)
-    if not any(str(v or "").strip() for v in patch.values()):
-        return {"ok": False, "error": "同步不接受把一批条目改成空值（批量清空请逐条处理）"}
     bad = _sync_value_error(field, new)
     if bad:
         return {"ok": False, "error": bad}
@@ -3117,7 +3980,14 @@ def sync_pending_field(conn: sqlite3.Connection, master: "Master", field: str,
                 skipped.append({"id": pid, "reason": "%s「%s」不在主数据，已保留原值未改"
                                 % (rj.get("field"), rj.get("input"))})
                 continue
-            synced.append({"id": pid, "check_status": res["check_status"]})
+            synced.append({
+                "id": pid,
+                "check_status": res["check_status"],
+                "errors": res.get("errors") or [],
+                "resolved": res.get("resolved") or {},
+                "action": res.get("action") or "",
+                "target_key": res.get("target_key") or "",
+            })
             if res["check_status"] != "passed":
                 flipped.append(pid)     # 同步后闸门判未过：值已存但放行按钮解禁，需人工再修
         conn.commit()                   # 事务边界：整批生效或（异常时）整批不生效
@@ -3125,7 +3995,7 @@ def sync_pending_field(conn: sqlite3.Connection, master: "Master", field: str,
         conn.rollback()
         return {"ok": False, "error": f"批量同步已回滚：{e}", "rolled_back": True}
     return {"ok": True, "field": field, "old": want, "new": new, "anchor_id": anchor_id,
-            "synced": len(synced), "skipped": skipped,
+            "synced": len(synced), "synced_rows": synced, "skipped": skipped,
             "failed_check_ids": flipped,
             "error": None if synced or skipped else "没有条目被改动"}
 
@@ -3327,7 +4197,7 @@ def delete_pending(conn: sqlite3.Connection, pid: int, force: bool = False) -> D
     return result
 
 
-def delete_pending_ids(conn: sqlite3.Connection, ids: Iterable[int], kind: str = "",
+def delete_pending_ids(conn: sqlite3.Connection, ids: Iterable[int],
                        force: bool = False) -> Dict[str, Any]:
     """Delete a rendered group atomically; never leave a partially deleted group."""
     wanted = []
@@ -3348,8 +4218,6 @@ def delete_pending_ids(conn: sqlite3.Connection, ids: Iterable[int], kind: str =
         row = by_id.get(pid)
         if not row:
             errors.append({"id": pid, "error": "not found"})
-        elif kind and row["kind"] != kind:
-            errors.append({"id": pid, "error": "类型不匹配"})
         elif not force and row["review_status"] not in ("awaiting", "rejected"):
             errors.append({"id": pid, "error": "只能删除待审或已驳回条目"})
     if errors:
@@ -3394,6 +4262,7 @@ def audit_all(conn: sqlite3.Connection, master: "Master", viewer: str = "") -> D
     orphan_port: List[Dict[str, Any]] = []
     dup_current: List[Dict[str, Any]] = []
     expired: List[Dict[str, Any]] = []
+    incomplete_validity: List[Dict[str, Any]] = []
     zero_price: List[Dict[str, Any]] = []
     outlier_price: List[Dict[str, Any]] = []
 
@@ -3428,6 +4297,11 @@ def audit_all(conn: sqlite3.Connection, master: "Master", viewer: str = "") -> D
                                         "field": "起运港" if col == "pol" else "目的港", "value": val,
                                         "pol": r.get("pol"), "pod": r.get("pod"), "carrier": r.get("carrier")})
             vt = str(r.get("valid_to") or "").strip()
+            vf = str(r.get("valid_from") or "").strip()
+            if not vf or not vt:
+                incomplete_validity.append({"kind": kind, "content_key": r["content_key"],
+                                            "valid_from": vf, "valid_to": vt,
+                                            "pol": r.get("pol"), "pod": r.get("pod"), "carrier": r.get("carrier")})
             if vt and vt < today:
                 expired.append({"kind": kind, "content_key": r["content_key"], "pol": r.get("pol"),
                                 "pod": r.get("pod"), "carrier": r.get("carrier"), "valid_to": vt})
@@ -3469,6 +4343,7 @@ def audit_all(conn: sqlite3.Connection, master: "Master", viewer: str = "") -> D
          sorted(orphan_s.items(), key=lambda kv: -kv[1])], "业务里有、发送人库没有")
     _add("港口不在主数据", orphan_port, "起运/目的港既不是规范港名也不是港群名，疑脏值，需补港口或港群")
     _add("同身份多条当前生效", dup_current, "同来源、服务、码头及有效期内多条当前生效；核对价格和条款后判断，不自动合并/覆盖")
+    _add("有效期不完整仍当前生效", incomplete_validity, "有效期起、止必须同时存在；该条不会进入销售查询")
     _add("已过期仍当前生效", expired, "有效期止已过但状态仍是当前生效，需改状态或更新")
     _add("价格为0/空", zero_price, "当前生效运价缺价格，疑录入漏")
     _add("价格离群(疑录入错)", outlier_price, "同 目的港+船司+柜型 相对中位数 <0.5 倍或 >2 倍")
@@ -3489,7 +4364,7 @@ def audit_master(conn: sqlite3.Connection, master: "Master") -> Dict[str, Any]:
     known = {p["name"] for p in master.ports}
     _add("港群成员不在 ports 规范名",
          ["%s←%s" % (g["name"], m) for g in master.group_rows
-          for m in split_list(g.get("members")) + split_list(g.get("specials")) if m and m not in known],
+          for m in member_list(g.get("members")) + member_list(g.get("specials")) if m and m not in known],
          "双向展开会静默断链；新保存已被 master_save 拦住，这里是存量", "error")
 
     for label, rows_, pk, cols_ in (
@@ -3560,7 +4435,8 @@ def revise_record(conn: sqlite3.Connection, master: Master, kind: str, content_k
     rec.pop("被覆盖消息时间", None)
 
     master.unmatched = []
-    rows = [normalize(cn, kind, now, origin) for cn in master.expand_cn(dict(rec))]
+    source_message_time = str(rec.get("消息时间") or old["message_time"] or now)
+    rows = [normalize(cn, kind, source_message_time, origin) for cn in master.expand_cn(dict(rec))]
     rows = [r for r in rows if r["content_key"] != content_key]   # 指纹没变 = 没有实质改动
     if not rows:
         return {"ok": False, "error": "没有实质改动（新旧内容指纹相同）"}
@@ -3665,41 +4541,72 @@ def scope_clause(conn: sqlite3.Connection, viewer: str,
 
 
 def _multi_filter(conn: sqlite3.Connection, master: "Master", col: str,
-                  raw: Any, expand_groups: bool, include_text: bool,
-                  cols: set) -> Tuple[str, List[Any]]:
+                  raw: Any, expand_groups: bool, include_structured: bool,
+                  include_text: bool, cols: set) -> Tuple[str, List[Any]]:
     """pol/pod 支持逗号分隔多值：每值内部走 port_filter（保留群↔成员双向展开），多值之间 OR。
-    勾选全局查询时，港口词才额外附带匹配消息原文和备注；默认只匹配结构化港口。
-    跨字段（pol 与 pod 同时有值）由上层 AND 组合 = 交集。"""
+    结构化字段和原文/备注可分别生成条件，供全局查询的港口分支组合；跨字段始终由上层 AND。"""
     toks = list(dict.fromkeys(t.strip() for t in str(raw or "").split(",") if t.strip()))
     if not toks:
         return f"{col} = ?", [""]
     if len(toks) > SALES_PORT_FILTER_MAX:
         label = "起运港" if col == "pol" else "目的港"
         raise ValueError(f"{label}最多选择 {SALES_PORT_FILTER_MAX} 个")
-    original_fields = [field for field in ("message_text", "remark") if field in cols] if include_text else []
+    original_fields = [field for field in ("message_text", "remark") if field in cols]
     operator = "ILIKE" if getattr(conn, "engine", "") == "postgres" else "LIKE"
     frags: List[str] = []; args: List[Any] = []
     for t in toks:
-        if master.group_by_name:
+        if include_structured:
             f, v = master.port_filter(col, t, expand_members=expand_groups)
-        else:
-            f, v = f"{col} = ?", [t]
-        term = search_text(t)
-        if f != "1=0" and term and original_fields:
+            frags.append(f)
+            args += v
+        term = search_text(t) if include_text else ""
+        if term and original_fields:
             text_match = "(" + " OR ".join(f"{field} {operator} ?" for field in original_fields) + ")"
-            f = f"({f} OR {text_match})"
-            v += [f"%{term}%"] * len(original_fields)
-        frags.append(f); args += v
+            frags.append(text_match)
+            args += [f"%{term}%"] * len(original_fields)
+    if not frags:
+        return "1=0", []
     return ("(" + " OR ".join(frags) + ")"), args
 
 
+def _query_date(value: str, label: str) -> str:
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date().isoformat()
+    except ValueError as error:
+        raise ValueError(f"{label}必须是有效的 ISO 日期 YYYY-MM-DD") from error
+
+
+def _validity_where(q: Dict[str, str], cols: set[str]) -> Tuple[str, List[Any]]:
+    if "valid_from" not in cols or "valid_to" not in cols:
+        return "", []
+    complete = "COALESCE(valid_from, '') <> '' AND COALESCE(valid_to, '') <> ''"
+    valid_on = str(q.get("valid") or "").strip()
+    if valid_on:
+        valid_on = _query_date(valid_on, "有效期查询日期")
+        return (f"({complete} AND date(valid_from) <= date(?) AND date(valid_to) >= date(?))",
+                [valid_on, valid_on])
+    valid_since = str(q.get(SALES_VALID_SINCE_PARAM) or "").strip()
+    if valid_since:
+        valid_since = _query_date(valid_since, "有效期起始查询日期")
+        return f"({complete} AND date(valid_to) >= date(?))", [valid_since]
+    if str(q.get(SALES_INCLUDE_EXPIRED_PARAM) or "").strip() == "1":
+        today = datetime.strptime(today_cn(), "%Y-%m-%d").date()
+        cutoff = (today - timedelta(days=SALES_EXPIRED_LOOKBACK_DAYS - 1)).isoformat()
+        return f"({complete} AND date(valid_to) >= date(?))", [cutoff]
+    today = today_cn()
+    return f"({complete} AND date(valid_to) >= date(?))", [today]
+
+
 def _where(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str],
-           with_status: bool = True) -> Tuple[str, List[Any]]:
+           with_status: bool = True, include_ctype: bool = True) -> Tuple[str, List[Any]]:
     spec = TABLES[kind]
     cols = set(spec["map"].values()) | {"entry_id", "origin", "transit_days", "supersedes"}
     expand_groups = (q.get("nogroup") or "") != "1"   # 销售端传 nogroup=1：不展开港群，按单港精确匹配
     include_text = (q.get(SALES_GLOBAL_QUERY_PARAM) or "") == "1"
     where, args = ["record_type = ?"], [kind]
+    if with_status and not str(q.get("status") or "").strip():
+        where.append("COALESCE(status, '') <> ?")
+        args.append(COVERED)
     if q.get('_client_app') == 'prospector':
         if with_status:
             where.append("COALESCE(status, '') <> ?")
@@ -3719,6 +4626,7 @@ def _where(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str
             q, additional, additional_args = clauses(q, kind)
             where.extend(additional)
             args.extend(additional_args)
+    port_filters: Dict[str, Any] = {}
     for key, col in FILTERS.items():
         if key == "status" and not with_status:
             continue                          # 折叠视图要带出历史行
@@ -3726,23 +4634,68 @@ def _where(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str
         if not val or (val == "all" and key not in (OPS_MESSAGE_ID_PARAM, "entry_id")) or col not in cols:
             continue
         if col in ("pol", "pod"):
-            frag, vals = _multi_filter(conn, master, col, val, expand_groups, include_text, cols)
-            where.append(frag)
-            args += vals
+            if include_text:
+                port_filters[col] = val
+            else:
+                frag, vals = _multi_filter(conn, master, col, val, expand_groups, True, False, cols)
+                where.append(frag)
+                args += vals
         elif key == OPS_MESSAGE_ID_PARAM:
             value = normalize_identity_query(val)
             where.append(_normalized_message_id_sql(col) + " = ?" if value else "1=0")
             if value:
                 args.append(value)
-        elif key == "route" and kind == "space":
-            # 销售口径里的“航线”同时承接 WSA/MD1 这类服务码；两者都能定位无具体 POD 的舱位。
-            where.append("(route = ? OR service_name = ?)")
-            args.extend([val, val])
+        elif key == "route":
+            routes = list(dict.fromkeys(split_list(val)))
+            include_other = any(route.upper() == "OTHER" for route in routes)
+            routes = [route for route in routes if route.upper() != "OTHER"]
+            clauses, values = [], []
+            normalized_route = "REPLACE(REPLACE(REPLACE(COALESCE(route,''),'，',','),'；',','),';',',')"
+
+            def route_clause(route):
+                return ("(" + normalized_route + " = ? OR " + normalized_route + " LIKE ? "
+                        "OR " + normalized_route + " LIKE ? OR " + normalized_route + " LIKE ?)")
+
+            def route_values(route):
+                return [route, route + ",%", "%," + route, "%," + route + ",%"]
+
+            for route in routes:
+                clauses.append(route_clause(route))
+                values.extend(route_values(route))
+                if kind == "space":
+                    clauses[-1] = clauses[-1][:-1] + " OR service_name = ?)"
+                    values.append(route)
+            if include_other:
+                known_routes = list(dict.fromkeys(
+                    part.strip()
+                    for label in PARTNER_TRADE_LANES.values()
+                    for part in re.split(r"[,，;；]", label)
+                    if part.strip()
+                ))
+                known_clauses, known_values = [], []
+                for route in known_routes:
+                    known_clauses.append(route_clause(route))
+                    known_values.extend(route_values(route))
+                clauses.append("NOT (" + " OR ".join(known_clauses) + ")")
+                values.extend(known_values)
+            where.append("(" + " OR ".join(clauses) + ")" if clauses else "1=0")
+            args.extend(values)
         elif key == "carrier":
             carriers = list(dict.fromkeys(split_list(val)))
-            where.append("carrier IN (" + ",".join("?" for _ in carriers) + ")" if carriers else "1=0")
-            args.extend(carriers)
+            if carriers:
+                # UNIFEEDER(无船承运人/箱东/未知船司) 具全局属性：按任一船司筛选都应带出 UNIFEEDER 行
+                where.append("(carrier IN (" + ",".join("?" for _ in carriers) + ") OR carrier = 'UNIFEEDER')")
+                args.extend(carriers)
+            else:
+                where.append("1=0")
+        elif key == "sender":
+            senders = list(dict.fromkeys(split_list(val)))
+            frag = "sender IN (" + ",".join("?" for _ in senders) + ")" if senders else "1=0"
+            where.append(frag)
+            args.extend(senders)
         elif key == "ctype":
+            if not include_ctype:
+                continue
             types = list(dict.fromkeys(split_list(val)))
             postgres = getattr(conn, "engine", "") == "postgres"
             if not postgres and any(value in SALES_45_HIGH_CUBE_ALIASES for value in types):
@@ -3753,6 +4706,30 @@ def _where(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str
         else:
             where.append(f"{col} = ?")
             args.append(val)
+    if include_text and port_filters:
+        structured_branch: List[str] = []
+        structured_args: List[Any] = []
+        text_branch: List[str] = []
+        text_args: List[Any] = []
+        for col in ("pol", "pod"):
+            if col not in port_filters:
+                continue
+            frag, vals = _multi_filter(conn, master, col, port_filters[col], expand_groups, True, False, cols)
+            structured_branch.append(frag)
+            structured_args += vals
+            frag, vals = _multi_filter(conn, master, col, port_filters[col], expand_groups, False, True, cols)
+            text_branch.append(frag)
+            text_args += vals
+        branches: List[str] = []
+        branch_args: List[Any] = []
+        if structured_branch:
+            branches.append("(" + " AND ".join(structured_branch) + ")")
+            branch_args += structured_args
+        if text_branch:
+            branches.append("(" + " AND ".join(text_branch) + ")")
+            branch_args += text_args
+        where.append("(" + " OR ".join(branches) + ")")
+        args += branch_args
     for key, column, explicit in (("default_routes", "route", "route"), ("default_groups", "source_group", "group")):
         if not q.get(explicit) and q.get(key):
             values = json.loads(q[key])
@@ -3773,18 +4750,19 @@ def _where(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str
         where.append("(entry_id = ? OR " + _normalized_message_id_sql("mid") + " = ?)" if value else "1=0")
         if value:
             args.extend([value, value])
-    # 有效期覆盖某日：缺一边边界视为不设限（如只报了「至某日」或「自某日起」）；
-    # 运价/舱位两表都有 valid_from/valid_to，列不在则跳过该筛选。
-    vf = (q.get("valid") or "").strip()
-    if vf and "valid_from" in cols and "valid_to" in cols:
-        where.append("(valid_from IS NULL OR date(valid_from) <= date(?)) "
-                     "AND (valid_to IS NULL OR date(valid_to) >= date(?))")
-        args += [vf, vf]
-    valid_since = (q.get(SALES_VALID_SINCE_PARAM) or "").strip()
-    if valid_since and "valid_to" in cols:
-        datetime.strptime(valid_since, "%Y-%m-%d")
-        where.append("(valid_to IS NULL OR valid_to = '' OR date(valid_to) >= date(?))")
-        args.append(valid_since)
+    # 销售查询只承认完整窗口。未指定日期时以今天为生效日，失效或半截有效期直接不可见。
+    validity_where, validity_args = _validity_where(q, cols)
+    if validity_where:
+        where.append(validity_where)
+        args.extend(validity_args)
+    etd_since = str(q.get(SALES_ETD_SINCE_PARAM) or "").strip()
+    if etd_since and "etd" in cols:
+        etd_since = _query_date(etd_since, "船期起始查询日期")
+        postgres = getattr(conn, "engine", "") == "postgres"
+        iso_etd = ("etd ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'" if postgres
+                   else "etd GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'")
+        where.append(f"({iso_etd} AND substr(etd, 1, 10) >= ?)")
+        args.append(etd_since)
     # 消息时间起止：按日粒度比较，message_time 是 "YYYY-MM-DD HH:MM:SS"。
     tf = (q.get("time_from") or "").strip()
     tt = (q.get("time_to") or "").strip()
@@ -3797,11 +4775,16 @@ def _where(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str
             tm.append("substr(message_time, 1, 10) <= ?")
             args.append(tt[:10])
         where.append("(" + " AND ".join(tm) + ")")
+    # External/API callers can restrict by the published-data timestamp.
+    updated_since = str(q.get("updated_since") or "").strip()
+    if updated_since:
+        where.append("COALESCE(NULLIF(synced_at, ''), message_time) >= ?")
+        args.append(updated_since)
     kw = search_text(q.get(SALES_SEARCH_QUERY_PARAM))
     if kw:
         like = f"%{kw}%"
         operator = "ILIKE" if getattr(conn, "engine", "") == "postgres" else "LIKE"
-        search_fields = ['pod', 'pol', 'carrier', 'route', 'service_name',
+        search_fields = ['pod', 'pol', 'carrier', 'route', 'transport_mode', 'service_name',
                          'vessel_voyage', 'validity_raw', 'message_text', 'remark']
         search_fields = [field for field in search_fields if field in cols]
         if search_fields:
@@ -3813,6 +4796,12 @@ def _where(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str
     return ("WHERE " + " AND ".join(where)) if where else "", args
 
 
+def query_condition(conn: sqlite3.Connection, master: Master, kind: str,
+                    q: Dict[str, str]) -> Tuple[str, List[Any]]:
+    """Read-only filter shared with aggregate consumers; SQL stays parameterized."""
+    return _where(conn, master, kind, q)
+
+
 def query(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str]) -> Dict[str, Any]:
     table = TABLES[kind]["table"]
     frag, args = _where(conn, master, kind, q)
@@ -3822,8 +4811,13 @@ def query(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str]
     offset = max(0, int(q.get("offset") or 0))
     rows = conn.execute(f"SELECT * FROM {table} {frag} ORDER BY {order} "
                         f"LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+    result_rows = annotate_publishers(conn, [dict(r) for r in rows])
+    today = today_cn()
+    for row in result_rows:
+        row["expired"] = bool(row.get("valid_to")) and str(row.get("valid_to"))[:10] < today
+        annotate_matched_ports(master, q, row)
     result = {"total": total, "limit": limit, "offset": offset,
-              "rows": annotate_publishers(conn, [dict(r) for r in rows])}
+              "rows": result_rows}
     if q.get("include_source_groups") == "1":
         group_where = ["record_type = ?", "source_group IS NOT NULL", "source_group <> ''"]
         group_args = [kind]
@@ -3836,10 +4830,158 @@ def query(conn: sqlite3.Connection, master: Master, kind: str, q: Dict[str, str]
     return result
 
 
+SPACE_OFFER_PARTITION_COLS = ("carrier", "pol", "pod", "container_type",
+                              "container_variant")
+
+
+def _space_offer_partition_sql() -> str:
+    """One row per real offer: same ports/box/vessel/publisher, ignoring ETD drift.
+
+    现舱每天重播一次，ETD 反复解析还常有 ±1 天差异；把 ETD 放进身份会让同一条现舱
+    天天变成新条目。船名航次稳定时以船名航次为准，没有船名才退回 ETD。
+    """
+    parts = [f"COALESCE({col},'')" for col in SPACE_OFFER_PARTITION_COLS]
+    parts.append("CASE WHEN TRIM(COALESCE(vessel_voyage,''))<>'' THEN TRIM(vessel_voyage) "
+                 "ELSE 'etd:'||COALESCE(etd,'') END")
+    parts.append("COALESCE(NULLIF(TRIM(publisher_id),''),NULLIF(TRIM(source_sender_id),''),"
+                 "NULLIF(TRIM(sender),''),NULLIF(TRIM(source_group),''),'unknown')")
+    return ", ".join(parts)
+
+
+def query_space_offers(conn: sqlite3.Connection, master: Master,
+                       q: Dict[str, str]) -> Dict[str, Any]:
+    """Collapse repeated capacity broadcasts into one row per offer.
+
+    SQL 只负责按身份折叠并带回播报次数，原始行一条不动；销售端看到的最新一行仍是
+    真实的 freight_items 记录，加入舱位表、预览源文件都沿用原字段。
+    """
+    frag, args = _where(conn, master, "space", q)
+    if str(q.get("spot_scope") or "").strip() != "all":
+        # 现舱按播报日失效：昨天及更早的现舱默认不出现，其他舱位状态仍按有效期。
+        frag += (" AND (COALESCE(space_type,'') <> '现舱'"
+                 " OR substr(COALESCE(message_time,''),1,10) = ?)")
+        args.append(today_cn())
+    partition = _space_offer_partition_sql()
+    inner = (
+        "SELECT fi.*, "
+        f"ROW_NUMBER() OVER (PARTITION BY {partition} ORDER BY COALESCE(message_time,'') DESC, id DESC) AS _rn, "
+        f"COUNT(*) OVER (PARTITION BY {partition}) AS _broadcast_count, "
+        f"MIN(COALESCE(message_time,'')) OVER (PARTITION BY {partition}) AS _first_message_time, "
+        f"MAX(COALESCE(message_time,'')) OVER (PARTITION BY {partition}) AS _last_message_time "
+        f"FROM {TABLES['space']['table']} fi {frag}"
+    )
+    record_total = conn.execute(f"SELECT COUNT(*) FROM ({inner}) t", args).fetchone()[0]
+    total = conn.execute(f"SELECT COUNT(*) FROM ({inner}) t WHERE t._rn = 1", args).fetchone()[0]
+    limit = max(1, min(int(q.get("limit") or 50), 500))
+    offset = max(0, int(q.get("offset") or 0))
+    rows = conn.execute(
+        f"SELECT * FROM ({inner}) t WHERE t._rn = 1 ORDER BY {sales_order_sql(q)} LIMIT ? OFFSET ?",
+        args + [limit, offset]).fetchall()
+    result_rows = annotate_publishers(conn, [dict(r) for r in rows])
+    today = today_cn()
+    for row in result_rows:
+        row["expired"] = bool(row.get("valid_to")) and str(row.get("valid_to"))[:10] < today
+        annotate_matched_ports(master, q, row)
+    return {"total": total, "record_total": record_total, "limit": limit,
+            "offset": offset, "rows": result_rows}
+
+
+def reference_rate_prices(conn: sqlite3.Connection, master: Master,
+                          q: Dict[str, str]) -> Dict[tuple, List[float]]:
+    """本周有效运价的价格集合，按船司+起运+目的+柜型归类。
+
+    现舱大半没有价格；用同一产品唯一一个本周价做"参考价"，多于一个价就不再猜。
+    """
+    scope = {key: value for key, value in (q or {}).items()
+             if key not in ("stype", "status", "limit", "offset", "sort", "direction",
+                            "collapse", "view", "space_qty_min", "space_etd_to")}
+    frag, args = _where(conn, master, "rates", scope)
+    prices: Dict[tuple, List[float]] = {}
+    for row in conn.execute(
+            "SELECT carrier,pol,pod,container_type,price_usd FROM freight_items " + frag,
+            args):
+        price = row["price_usd"]
+        if price in (None, ""):
+            continue
+        key = (str(row["carrier"] or ""), str(row["pol"] or ""),
+               str(row["pod"] or ""), str(row["container_type"] or ""))
+        prices.setdefault(key, []).append(float(price))
+    return prices
+
+
+def query_space_sources(conn: sqlite3.Connection, master: Master, q: Dict[str, str],
+                        limit: int = 3, offset: int = 0) -> Dict[str, Any]:
+    """Return space rows grouped and paginated by source group, never by flat row count."""
+    frag, args = _where(conn, master, "space", q)
+    group_key_sql = "COALESCE(NULLIF(TRIM(source_group),''),'__unmarked__')"
+    summaries = [dict(row) for row in conn.execute(
+        "SELECT " + group_key_sql + " AS group_key,COUNT(*) AS total,MAX(message_time) AS latest "
+        "FROM freight_items " + frag + " GROUP BY " + group_key_sql +
+        " ORDER BY latest DESC,group_key ASC", args)]
+    total_records = sum(int(row["total"] or 0) for row in summaries)
+    page_size = max(1, min(int(limit or 3), 10))
+    page_offset = max(0, int(offset or 0))
+    page = summaries[page_offset:page_offset + page_size]
+    if not page:
+        return {"total": 0, "total_groups": 0, "record_total": 0,
+                "pagination_unit": "groups", "groups": []}
+
+    keys = [row["group_key"] for row in page]
+    key_filter = group_key_sql + " IN (" + ",".join("?" for _ in keys) + ")"
+    row_frag = (frag + " AND " if frag else "WHERE ") + key_filter
+    rows = conn.execute(
+        "SELECT * FROM freight_items " + row_frag + " ORDER BY " + sales_order_sql(q),
+        [*args, *keys]).fetchall()
+    result_rows = annotate_publishers(conn, [dict(row) for row in rows])
+    today = today_cn()
+    by_group: Dict[str, List[Dict[str, Any]]] = {key: [] for key in keys}
+    for row in result_rows:
+        row["expired"] = bool(row.get("valid_to")) and str(row.get("valid_to"))[:10] < today
+        annotate_matched_ports(master, q, row)
+        key = str(row.get("source_group") or "").strip() or "__unmarked__"
+        by_group.setdefault(key, []).append(row)
+
+    regions = {str(row["name"]): (str(row["region"] or "").strip() or "未归属")
+               for row in conn.execute(
+                   "SELECT name,region FROM chat_groups WHERE active=1 AND name IS NOT NULL AND name <> ''")}
+    groups = []
+    for item in page:
+        key = str(item["group_key"] or "")
+        unmarked = key == "__unmarked__"
+        groups.append({
+            "key": key,
+            "name": "未标注来源" if unmarked else key,
+            "region": "未归属" if unmarked else regions.get(key, "未归属"),
+            "total": int(item["total"] or 0),
+            "latest": item["latest"] or "",
+            "rows": by_group.get(key, []),
+        })
+    return {"total": total_records, "total_groups": len(summaries), "record_total": total_records,
+            "pagination_unit": "groups", "limit": page_size, "offset": page_offset,
+            "groups": groups}
+
+
 def sales_group_summary(conn: sqlite3.Connection, master: Master, q: Dict[str, str],
                         user_id: str = "") -> Dict[str, Any]:
     """Aggregate every matching source group without a client-side row cap."""
     groups = {}
+    registered = {
+        str(row["name"]): (str(row["region"] or "").strip() or "未归属")
+        for row in conn.execute("SELECT name,region FROM chat_groups WHERE active=1 AND name IS NOT NULL AND name <> ''")
+    }
+    ignored = {SALES_PREVIEW_PARAM, SALES_SORT_PARAM, SALES_SORT_DIRECTION_PARAM,
+               "limit", "offset", "activity", "ownership"}
+    requested_group = str(q.get("group") or "").strip()
+    has_data_filter = any(str(value).strip() for key, value in q.items()
+                          if key not in ignored and key != "group")
+    if not has_data_filter:
+        seeds = [requested_group] if requested_group else list(registered)
+    else:
+        seeds = []
+    for name in seeds:
+        if name in registered:
+            groups[name] = {"name": name, "region": registered[name],
+                            "rates": 0, "space": 0, "latest": ""}
     for kind in ("rates", "space"):
         frag, args = _where(conn, master, kind, q)
         rows = conn.execute(
@@ -3849,15 +4991,26 @@ def sales_group_summary(conn: sqlite3.Connection, master: Master, q: Dict[str, s
             name = row["source_group"]
             if not name:
                 continue
-            item = groups.setdefault(name, {"name": name, "rates": 0, "space": 0, "latest": ""})
+            item = groups.setdefault(name, {"name": name, "region": registered.get(name, "未归属"),
+                                            "rates": 0, "space": 0, "latest": ""})
             item[kind] = row["count"]
             item["latest"] = max(item["latest"], row["latest"] or "")
     rows = sorted(groups.values(), key=lambda item: (item["latest"], item["name"]), reverse=True)
+    history = []
     if user_id and rows:
-        counts = {row["source_group"]: row["click_count"] for row in conn.execute(
-            "SELECT source_group, click_count FROM sales_group_visits WHERE user_id=?", (user_id,))}
+        visits = [dict(row) for row in conn.execute(
+            "SELECT source_group,click_count,last_clicked_at FROM sales_group_visits "
+            "WHERE user_id=? ORDER BY last_clicked_at DESC, click_count DESC", (user_id,))]
+        counts = {row["source_group"]: row["click_count"] for row in visits}
         rows.sort(key=lambda item: counts.get(item["name"], 0), reverse=True)
-    return {"rows": rows, "order": "personal_clicks" if user_id else "latest"}
+        by_name = {item["name"]: item for item in rows}
+        for visit in visits:
+            item = by_name.get(visit["source_group"])
+            if item and len(history) < SALES_GROUP_HISTORY_LIMIT:
+                history.append({**item, "click_count": visit["click_count"],
+                                "last_clicked_at": visit["last_clicked_at"]})
+    return {"rows": rows, "history": history,
+            "order": "personal_clicks" if user_id else "latest"}
 
 
 def record_sales_group_visit(conn, user_id: str, name: str, query: Dict[str, str]) -> Dict[str, int]:
@@ -3879,6 +5032,18 @@ def record_sales_group_visit(conn, user_id: str, name: str, query: Dict[str, str
         conn.rollback()
         raise
     return {"click_count": count}
+
+
+def clear_sales_group_history(conn, user_id: str) -> Dict[str, int]:
+    if not user_id:
+        raise ValueError("invalid account")
+    try:
+        cursor = conn.execute("DELETE FROM sales_group_visits WHERE user_id=?", (user_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"cleared": max(0, int(cursor.rowcount or 0))}
 
 
 # 折叠视图缓存：key=(kind, 筛选SQL, 参数, 库内容版本)。data_version 在别的连接写库后 +1，
@@ -3911,6 +5076,37 @@ def _db_version(conn: sqlite3.Connection) -> int:
         return 0
 
 
+FEEDBACK_PRICE_BATCH = 400
+
+
+def _feedback_price_overrides(conn: sqlite3.Connection,
+                              groups: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Active price suggestions are what the table displays, so sorting must use them too."""
+    entry_ids = sorted({entry_id for group in groups
+                        for entry_id in ((group.get("current") or {}).get("cab_entry_id") or {}).values()
+                        if entry_id})
+    if not entry_ids:
+        return {}
+    overrides: Dict[str, Any] = {}
+    for start in range(0, len(entry_ids), FEEDBACK_PRICE_BATCH):
+        batch = entry_ids[start:start + FEEDBACK_PRICE_BATCH]
+        marks = ",".join("?" for _ in batch)
+        suggestions = conn.execute(
+            f"SELECT entry_id,old_value,suggested_value FROM {FEEDBACK_TABLE} "
+            f"WHERE status='active' AND field='price_usd' AND entry_id IN ({marks})", batch).fetchall()
+        if not suggestions:
+            continue
+        current = {row["entry_id"]: row["price_usd"] for row in conn.execute(
+            f"SELECT entry_id,price_usd FROM freight_items WHERE entry_id IN ({marks})", batch)}
+        for row in suggestions:
+            item_price = current.get(row["entry_id"])
+            if ("" if item_price is None else str(item_price)) != str(row["old_value"]):
+                continue  # Stale suggestion: the table keeps showing the stored value.
+            suggested = str(row["suggested_value"] or "").strip()
+            overrides[row["entry_id"]] = int(suggested) if suggested.isdecimal() else None
+    return overrides
+
+
 def query_grouped(conn: sqlite3.Connection, master: Master, kind: str,
                   q: Dict[str, str]) -> Dict[str, Any]:
     """折叠：同一条报价的多柜型并成一行；同身份的当前价与历史价分开。
@@ -3920,7 +5116,14 @@ def query_grouped(conn: sqlite3.Connection, master: Master, kind: str,
     deepcopy 防止调用方（with_images 就地加 images 字段）污染缓存对象。"""
     parse_sales_sort(q, grouped=True)
     spec = TABLES[kind]
-    frag, args = _where(conn, master, kind, q, with_status=False)
+    limit = max(1, min(int(q.get("limit") or 50), 200))
+    offset = max(0, int(q.get("offset") or 0))
+    sort_field, _ = parse_sales_sort(q, grouped=True)
+    if str(q.get(SALES_PREVIEW_PARAM) or "") == "1" and offset == 0 and not sort_field:
+        return _query_grouped_preview(conn, master, kind, q, limit)
+    # 柜型是条目资格条件，不是价格行裁剪条件。先完整折叠，再筛整条条目，
+    # 否则同一条报价只会留下选中柜型的价格。
+    frag, args = _where(conn, master, kind, q, with_status=False, include_ctype=False)
     ckey = (_grouped_cache_namespace(conn), kind, frag, tuple(args), _db_version(conn))
     cached = _GROUPED_CACHE.get(ckey)
     if cached is None:
@@ -3929,6 +5132,7 @@ def query_grouped(conn: sqlite3.Connection, master: Master, kind: str,
         annotate_publishers(conn, rows)
         price_col = "price_usd"
         today = today_cn()
+        include_expired = str(q.get(SALES_INCLUDE_EXPIRED_PARAM) or "").strip() == "1"
         quotes: Dict[tuple, Dict[str, Any]] = {}
         for r in rows:
             # 聚合前就过滤掉"已被覆盖"的记录——不能让被覆盖的旧价显示在销售端
@@ -3962,6 +5166,8 @@ def query_grouped(conn: sqlite3.Connection, master: Master, kind: str,
             lst.sort(key=lambda x: x.get("message_time") or "", reverse=True)
             alive = [x for x in lst if not x["expired"] and x.get("status") != COVERED]
             cur = alive[0] if alive else None
+            if not cur and include_expired:
+                cur = lst[0]
             if not cur:
                 continue        # 无有效价的路由不显示
             groups.append({"id": {"carrier": idk[0], "route": idk[1], "pol": idk[2],
@@ -3982,9 +5188,102 @@ def query_grouped(conn: sqlite3.Connection, master: Master, kind: str,
             cached = groups
     limit = max(1, min(int(q.get("limit") or 50), 200))
     offset = max(0, int(q.get("offset") or 0))
-    ordered = sort_sales_groups(cached, q)
+    ctype_raw = str(q.get("ctype") or "").strip()
+    if ctype_raw:
+        selected_types = set(ctype_list(ctype_raw))
+        if selected_types:
+            def selected(group):
+                current = group.get("current") or {}
+                cab = current.get("cab") or {}
+                if any(str(cab.get(value) or "").strip() for value in selected_types):
+                    return True
+                return any(value in SALES_45_HIGH_CUBE_ALIASES
+                           and any(has_45_high_cube(current.get(field)) for field in SALES_45_HIGH_CUBE_FIELDS)
+                           for value in selected_types)
+            cached = [group for group in cached if selected(group)]
+        else:
+            cached = []
+    overrides = _feedback_price_overrides(conn, cached) if sort_field in PRICE_CABINETS else None
+    ordered = sort_sales_groups(cached, q, overrides)
+    page_groups = copy.deepcopy(ordered[offset:offset + limit])
+    for group in page_groups:
+        for quote in ([group["current"]] if group.get("current") else []) + group.get("history", []):
+            annotate_matched_ports(master, q, quote)
     return {"total": len(ordered), "limit": limit, "offset": offset,
-            "groups": copy.deepcopy(ordered[offset:offset + limit])}
+            "groups": page_groups}
+
+
+def _query_grouped_preview(conn: sqlite3.Connection, master: Master, kind: str,
+                           q: Dict[str, str], limit: int) -> Dict[str, Any]:
+    """Read only enough newest rows for one visible page; histories stay behind full queries."""
+    spec = TABLES[kind]
+    frag, args = _where(conn, master, kind, q, with_status=False, include_ctype=False)
+    rows: List[Dict[str, Any]] = []
+    groups: List[Dict[str, Any]] = []
+    offset = 0
+    while len(groups) < limit:
+        batch = [dict(r) for r in conn.execute(
+            f'SELECT * FROM {spec["table"]} {frag} ORDER BY message_time DESC, id DESC LIMIT ? OFFSET ?',
+            [*args, SALES_PREVIEW_SCAN_BATCH, offset])]
+        if not batch:
+            break
+        annotate_publishers(conn, batch)
+        rows.extend(batch)
+        groups = _preview_groups(rows, q)
+        if len(batch) < SALES_PREVIEW_SCAN_BATCH:
+            break
+        offset += len(batch)
+    page_groups = copy.deepcopy(groups[:limit])
+    for group in page_groups:
+        group["history"] = []
+        annotate_matched_ports(master, q, group["current"])
+    return {"total": len(page_groups), "limit": limit, "offset": 0,
+            "groups": page_groups, "preview": True}
+
+
+def _preview_groups(rows: List[Dict[str, Any]], q: Dict[str, str]) -> List[Dict[str, Any]]:
+    today = today_cn()
+    include_expired = str(q.get(SALES_INCLUDE_EXPIRED_PARAM) or "").strip() == "1"
+    quotes: Dict[tuple, Dict[str, Any]] = {}
+    for r in rows:
+        if r.get("status") == COVERED:
+            continue
+        qk = (r.get("publisher_id"), r.get("carrier"), r.get("route"), r.get("pol"), r.get("pod"),
+              r.get("etd") or "", r.get("valid_from") or "", r.get("valid_to") or "",
+              *(r.get(col) or "" for col in QUOTE_VARIANT_FIELDS.values()))
+        qt = quotes.get(qk)
+        if qt is None:
+            qt = {k: r.get(k) for k in GROUP_FIELDS}
+            qt["cab"] = {}
+            qt["cab_entry_id"] = {}
+            quotes[qk] = qt
+        ct = norm_ctype(r.get("container_type"))
+        price = r.get("price_usd")
+        if ct and price not in (None, ""):
+            if ct not in qt["cab"] or (r.get("message_time") or "") >= (qt.get("_mt", {}) or {}).get(ct, ""):
+                qt["cab"][ct] = price
+                qt["cab_entry_id"][ct] = r.get("entry_id")
+                qt.setdefault("_mt", {})[ct] = r.get("message_time") or ""
+    groups = []
+    for qt in quotes.values():
+        qt["expired"] = bool(qt.get("valid_to")) and str(qt["valid_to"])[:10] < today
+        if qt["expired"] and not include_expired:
+            continue
+        groups.append({"id": {"carrier": qt.get("carrier"), "route": qt.get("route"),
+                              "pol": qt.get("pol"), "pod": qt.get("pod"),
+                              "etd": qt.get("etd") or "", "valid_from": qt.get("valid_from") or "",
+                              "valid_to": qt.get("valid_to") or "",
+                              **{col: qt.get(col) or "" for col in QUOTE_VARIANT_FIELDS.values()}},
+                       "current": qt, "history": []})
+    ctype_raw = str(q.get("ctype") or "").strip()
+    selected_types = set(ctype_list(ctype_raw)) if ctype_raw else set()
+    if ctype_raw and not selected_types:
+        return []
+    if selected_types:
+        groups = [group for group in groups if any(
+            str((group["current"].get("cab") or {}).get(value) or "").strip() for value in selected_types
+        )]
+    return sort_sales_groups(groups, q)
 
 
 def _latest(g: Dict[str, Any]) -> str:
@@ -3998,6 +5297,8 @@ OPT_COLS = {"rates": ["pol", "pod", "route", "carrier", "container_type", "sourc
 
 
 def options(conn: sqlite3.Connection) -> Dict[str, Any]:
+    if getattr(conn, "engine", "sqlite") == "postgres":
+        return _options_single_pass(conn)
     out = {}
     for kind, cols in OPT_COLS.items():
         table = TABLES[kind]["table"]
@@ -4007,19 +5308,77 @@ def options(conn: sqlite3.Connection) -> Dict[str, Any]:
     return out
 
 
-def stats(conn: sqlite3.Connection) -> Dict[str, Any]:
+def _options_single_pass(conn) -> Dict[str, Any]:
+    """一次扫描取回全部候选值，替代 14 条 DISTINCT 全表扫描。"""
+    columns = list(dict.fromkeys([c for cols in OPT_COLS.values() for c in cols]))
+    select = ",".join(
+        f"array_agg(DISTINCT {c}) FILTER (WHERE {c} IS NOT NULL AND {c} <> '') AS {c}"
+        for c in columns)
+    rows = conn.execute(
+        "SELECT record_type," + select + " FROM freight_items "
+        "WHERE record_type IN ('rates','space') GROUP BY record_type").fetchall()
+    by_kind = {row["record_type"]: row for row in rows}
+    out = {}
+    for kind, cols in OPT_COLS.items():
+        source = by_kind.get(kind)
+        out[kind] = {c: sorted(source[c] or []) if source else [] for c in cols}
+    return out
+
+
+def stats(conn: sqlite3.Connection, opts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if getattr(conn, "engine", "sqlite") == "postgres":
+        return _stats_single_pass(conn, opts)
     def one(sql: str, args=()):
         r = conn.execute(sql, args).fetchone()
         return r[0] if r and r[0] is not None else 0     # 空表安全，不在这上面炸
     latest = str(one("SELECT message_time FROM freight_items ORDER BY message_time DESC LIMIT 1") or "")
-    opts = options(conn)
+    opts = opts or options(conn)
+    validity_where, validity_args = _validity_where({}, {"valid_from", "valid_to"})
     return {"ratesTotal": one("SELECT COUNT(*) FROM freight_items WHERE record_type='rates'"),
-            "ratesCurrent": one("SELECT COUNT(*) FROM freight_items WHERE record_type='rates' AND status = ?",
-                                (DEFAULT_STATUS["rates"],)),
+            "ratesCurrent": one("SELECT COUNT(*) FROM freight_items WHERE record_type='rates' AND status = ? AND "
+                                + validity_where, (DEFAULT_STATUS["rates"], *validity_args)),
             "spaceTotal": one("SELECT COUNT(*) FROM freight_items WHERE record_type='space'"),
             "groups": len(opts["rates"]["source_group"]),
             "carriers": len(opts["rates"]["carrier"]),
             "latestMessage": latest or ""}
+
+
+def _stats_single_pass(conn, opts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """四个计数走一次扫描（FILTER 聚合），省掉多轮全表 COUNT。"""
+    validity_where, validity_args = _validity_where({}, {"valid_from", "valid_to"})
+    row = conn.execute(
+        "SELECT COUNT(*) FILTER (WHERE record_type='rates') AS rates_total,"
+        " COUNT(*) FILTER (WHERE record_type='space') AS space_total,"
+        f" COUNT(*) FILTER (WHERE record_type='rates' AND status=? AND {validity_where}) AS rates_current,"
+        " MAX(message_time) AS latest FROM freight_items",
+        (DEFAULT_STATUS["rates"], *validity_args)).fetchone()
+    opts = opts or options(conn)
+    return {"ratesTotal": int(row["rates_total"] or 0),
+            "ratesCurrent": int(row["rates_current"] or 0),
+            "spaceTotal": int(row["space_total"] or 0),
+            "groups": len(opts["rates"]["source_group"]),
+            "carriers": len(opts["rates"]["carrier"]),
+            "latestMessage": str(row["latest"] or "")}
+
+
+def content_version(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """Return the lightweight revision inputs used by long-lived browser pages."""
+    counts = {"rates": 0, "space": 0}
+    latest_synced_at = ""
+    for row in conn.execute(
+        "SELECT record_type,COUNT(*) AS total,MAX(synced_at) AS latest "
+        "FROM freight_items WHERE record_type IN ('rates','space') GROUP BY record_type"
+    ):
+        counts[row["record_type"]] = int(row["total"] or 0)
+        latest_synced_at = max(latest_synced_at, str(row["latest"] or ""))
+    latest_message = conn.execute(
+        "SELECT MAX(message_time) FROM freight_items"
+    ).fetchone()[0] or ""
+    return {
+        "counts": counts,
+        "latest_message": str(latest_message),
+        "latest_synced_at": latest_synced_at,
+    }
 
 
 def freq(conn: sqlite3.Connection, col: str) -> List[Dict[str, Any]]:
@@ -4301,6 +5660,172 @@ def master_payload(conn: sqlite3.Connection, full: bool = False) -> Dict[str, An
     return out
 
 
+def _company_port_identity(value: str) -> str:
+    """Compare port identities without treating punctuation or spacing as evidence."""
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", fold(value))
+
+
+def _ensure_company_port_mapping(conn, name: str, row: Dict[str, Any], exists: bool,
+                                 allow_unmapped_local: bool = False):
+    """Gate new ports on the synced company catalog and backfill exact mappings.
+
+    The company catalog is the standard-port authority. An empty catalog keeps
+    isolated legacy/test databases usable; once populated, a new local port
+    must match one unique company port or creation is rejected.
+    """
+    if getattr(conn, "engine", "sqlite") == "postgres":
+        if not conn.execute("SELECT to_regclass('company_ports')").fetchone()[0]:
+            return None
+    elif not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_ports'").fetchone():
+        return None
+    catalog = conn.execute(
+        "SELECT business_user_id,company_id,company_code,company_name,company_cn_name "
+        "FROM company_ports ORDER BY business_user_id,company_id").fetchall()
+    if not catalog:
+        return None
+    local_values = [name, row.get("name_en"), row.get("name_cn"), row.get("locode_ref"),
+                    *split_list(row.get("aliases"))]
+    local_names = {_company_port_identity(value) for value in local_values
+                   if value and _company_port_identity(value)}
+    explicit_code = str(row.get("company_code") or "").strip().upper()
+    local_codes = {str(value).upper() for value in local_values
+                   if value and re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9]{3}", str(value))}
+    if explicit_code:
+        local_codes.add(explicit_code)
+    code_matches = []
+    name_matches = []
+    for company in catalog:
+        code = str(company["company_code"] or "").upper()
+        names = {
+            _company_port_identity(company["company_name"]),
+            _company_port_identity(company["company_cn_name"]),
+        } - {""}
+        if code and code in local_codes:
+            code_matches.append(company)
+        elif names & local_names:
+            name_matches.append(company)
+    # Explicit company/UNLOCODE wins over duplicate display names such as HOD/YEHOD.
+    matches = code_matches or name_matches
+    company_ids = {int(company["company_id"]) for company in matches}
+    if not matches:
+        if not exists:
+            if allow_unmapped_local:
+                return {"status": "user_approved_local", "local_name": name}
+            raise ValueError(
+                "新增港口必须精确命中公司标准港：请传入公司港口代码或标准中文/英文名，"
+                "不能先造本地港再等事后补映射")
+        return None
+    if len(company_ids) != 1:
+        if not exists:
+            raise ValueError("公司标准港匹配不唯一，禁止自动创建：" +
+                             "、".join(str(value) for value in sorted(company_ids)))
+        return None
+    company = matches[0]
+    for candidate in matches:
+        business_id = int(candidate["business_user_id"])
+        previous = conn.execute(
+            "SELECT company_id,status FROM company_mappings "
+            "WHERE business_user_id=? AND kind='port' AND local_name=?",
+            (business_id, name)).fetchone()
+        if previous and (previous["status"] == "disabled" or
+                         int(previous["company_id"]) != int(candidate["company_id"])):
+            raise ValueError("公司港口映射存在人工冲突或已停用，禁止自动覆盖")
+        values = (int(candidate["company_id"]), candidate["company_code"],
+                  candidate["company_name"], candidate["company_code"][:2]
+                  if candidate["company_code"] else row.get("country") or "",
+                  "公司港口目录精确校验", "port-master-standard", int(time.time()))
+        if previous:
+            conn.execute(
+                "UPDATE company_mappings SET company_id=?,company_code=?,company_name=?,country=?,"
+                "status='confirmed',note=?,updated_by=?,updated_at=?,revision=revision+1 "
+                "WHERE business_user_id=? AND kind='port' AND local_name=?",
+                (*values, business_id, name))
+        else:
+            conn.execute(
+                "INSERT INTO company_mappings(company_id,company_code,company_name,country,status,"
+                "note,updated_by,updated_at,business_user_id,kind,local_name) "
+                "VALUES(?,?,?,?,'confirmed',?,?,?,?, 'port', ?)",
+                (*values, business_id, name))
+    return {
+        "business_user_id": int(company["business_user_id"]),
+        "company_id": int(company["company_id"]),
+        "company_code": company["company_code"],
+        "company_name": company["company_name"],
+    }
+
+
+_PENDING_MASTER_FIELDS = {
+    "routes": ("航线",),
+    "carriers": ("船司",),
+    "ports": ("起运港", "目的港"),
+    "port_groups": ("起运港", "目的港"),
+}
+
+
+def revalidate_pending_after_master_change(conn: sqlite3.Connection, table: str, name: str) -> Dict[str, Any]:
+    """Refresh affected awaiting rows after a user saves/deletes master data.
+
+    Pending validation is intentionally stored as a snapshot.  Master changes must
+    invalidate the affected snapshots; otherwise a newly added route/port remains
+    failed until every row is edited by hand.
+    """
+    fields = _PENDING_MASTER_FIELDS.get(table, ())
+    if not fields:
+        return {"scanned": 0, "changed": 0, "fixed": 0, "still_failed": 0}
+    target = str(name or "").strip()
+    master = get_master(conn)
+    changed = fixed = scanned = still_failed = errors = 0
+    rows = conn.execute(
+        "SELECT id,kind,check_status,payload,errors,warnings,action,target_key FROM pending_records "
+        "WHERE review_status='awaiting' ORDER BY id"
+    ).fetchall()
+    for row in rows:
+        try:
+            payload = json.loads(row["payload"] or "{}")
+            old_errors = json.loads(row["errors"] or "[]")
+            old_warnings = json.loads(row["warnings"] or "[]")
+        except Exception:
+            errors += 1
+            continue
+        if not isinstance(payload, dict) or not isinstance(old_errors, list) or not isinstance(old_warnings, list):
+            errors += 1
+            continue
+        error_fields = {str(item.get("field") or "") for item in old_errors if isinstance(item, dict)}
+        named_field = any(str(payload.get(field) or "").strip() == target for field in fields)
+        if not named_field and not error_fields.intersection(fields):
+            continue
+        scanned += 1
+        try:
+            checked = validate_record(conn, master, row["kind"], payload)
+            action, target_key = classify_new_or_update(conn, row["kind"], payload, checked["resolved"])
+        except Exception:
+            # A malformed legacy row must not roll back an already saved master record.
+            errors += 1
+            continue
+        warnings = [item for item in old_warnings
+                    if not isinstance(item, dict) or item.get("field") != "航线归属"] + checked["warnings"]
+        before = (row["check_status"], row["errors"], row["warnings"], row["action"], row["target_key"])
+        after_check = "passed" if checked["ok"] else "failed"
+        after_errors = json.dumps(checked["errors"], ensure_ascii=False)
+        after_warnings = json.dumps(warnings, ensure_ascii=False)
+        if before != (after_check, after_errors, after_warnings, action, target_key):
+            conn.execute(
+                "UPDATE pending_records SET resolved=?, action=?, target_key=?, check_status=?, errors=?, warnings=? WHERE id=?",
+                (json.dumps(checked["resolved"], ensure_ascii=False), action, target_key, after_check,
+                 after_errors, after_warnings, row["id"]),
+            )
+            changed += 1
+        if checked["ok"]:
+            if before[0] != "passed":
+                fixed += 1
+        else:
+            still_failed += 1
+    conn.commit()
+    return {"scanned": scanned, "changed": changed, "fixed": fixed,
+            "still_failed": still_failed, "errors": errors}
+
+
 def master_save(conn: sqlite3.Connection, table: str, row: Dict[str, Any]) -> Dict[str, Any]:
     if table not in MASTER_TABLES:
         raise ValueError("table must be one of ports/carriers/routes/senders/port_groups")
@@ -4310,9 +5835,17 @@ def master_save(conn: sqlite3.Connection, table: str, row: Dict[str, Any]) -> Di
         elif not conn.in_transaction:
             conn.execute("BEGIN IMMEDIATE")
     pk = MASTER_TABLES[table]["pk"]
-    name = str(row.get(pk) or "").strip()
+    raw_name = str(row.get(pk) or "").strip()
+    if not raw_name:
+        raise ValueError(f"{pk} required")
+    name = canonical_port_name(raw_name) if table == "ports" else raw_name
     if not name:
         raise ValueError(f"{pk} required")
+    tname = MASTER_TABLES[table]["table"]
+    existing_row = conn.execute(f"SELECT * FROM {tname} WHERE {pk} = ?", (name,)).fetchone()
+    exists = existing_row is not None
+    if table == "ports" and not exists and GENERIC_PORT_CANONICAL_RE.search(name):
+        raise ValueError("港口规范名不能以通用单位 Port 结尾；请使用专名并把旧写法放进 aliases")
     memberships = None
     if table == "ports" and (PORT_ROUTES_FIELD in row or "route" in row):
         if PORT_ROUTES_FIELD in row and not isinstance(row[PORT_ROUTES_FIELD], list):
@@ -4347,6 +5880,28 @@ def master_save(conn: sqlite3.Connection, table: str, row: Dict[str, Any]) -> Di
         else:
             v = coerce(v)
         cols[c] = v
+    if table == "carriers" and "website_url" in cols:
+        website = str(cols.get("website_url") or "").strip()
+        if website:
+            parsed = urlsplit(website)
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError("官网地址必须是无账号密码的 http:// 或 https:// 地址")
+        cols["website_url"] = website
+    if table == "ports":
+        aliases = split_list(cols.get("aliases", existing_row["aliases"] if exists else ""))
+        seen = {str(alias).casefold() for alias in aliases}
+        for alias in (raw_name, row.get("name_en")):
+            value = str(alias or "").strip()
+            if value and value != name and value.casefold() not in seen:
+                aliases.append(value)
+                seen.add(value.casefold())
+        cols["name_en"] = name.upper()
+        cols["aliases"] = ",".join(aliases)
+        company_match = _ensure_company_port_mapping(
+            conn, name, dict(row, aliases=cols["aliases"]), exists=exists,
+            allow_unmapped_local=bool(row.get("_allow_unmapped_local")))
+    else:
+        company_match = None
     if memberships is not None:
         cols["route"] = ",".join(memberships)
     if table == "senders":
@@ -4359,7 +5914,7 @@ def master_save(conn: sqlite3.Connection, table: str, row: Dict[str, Any]) -> Di
         validate_group_names(proposed, [dict(r) for r in conn.execute("SELECT * FROM port_groups")],
                              [dict(r) for r in conn.execute("SELECT name,active FROM ports")])
         known = {r[0] for r in conn.execute("SELECT name FROM ports WHERE active=1")}
-        bad = [m for f in ("members", "specials") for m in split_list(cols.get(f))
+        bad = [m for f in ("members", "specials") for m in member_list(cols.get(f))
                if m and m not in known]
         if bad:
             raise ValueError("成员港不在 ports 规范名里，双向展开会断链，请先补主数据：" + "、".join(bad))
@@ -4376,8 +5931,6 @@ def master_save(conn: sqlite3.Connection, table: str, row: Dict[str, Any]) -> Di
             raise ValueError("折叠后与在用港口撞名，联想会整键丢弃该写法（选了也点不中）："
                              + "、".join(sorted(set(clash))[:4])
                              + "；请合并成一条（把写法并进 aliases）或改用带国家码的规范名")
-    tname = MASTER_TABLES[table]["table"]
-    exists = conn.execute(f"SELECT 1 FROM {tname} WHERE {pk} = ?", (name,)).fetchone()
     if exists:
         if cols:
             conn.execute(f'UPDATE {tname} SET {", ".join(f"{k} = ?" for k in cols)} WHERE {pk} = ?',
@@ -4396,7 +5949,9 @@ def master_save(conn: sqlite3.Connection, table: str, row: Dict[str, Any]) -> Di
     conn.commit()
     invalidate_master()
     return {"ok": True, "table": table, "action": action, "key": name,
-            "data": {"key": name, PORT_ROUTES_FIELD: saved_routes} if table == "ports" else {"key": name}}
+            "data": {"key": name, PORT_ROUTES_FIELD: saved_routes,
+                     **({"company_mapping": company_match} if company_match else {})}
+            if table == "ports" else {"key": name}}
 
 
 def master_delete(conn: sqlite3.Connection, table: str, key: str) -> Dict[str, Any]:
@@ -4470,7 +6025,7 @@ def alias_scope_save(conn: sqlite3.Connection, row: Dict[str, Any], commit: bool
     elif kind == "space_type" and target not in SPACE_TYPE_ENUM:
         warnings.append(f"target={target} 不在舱位类型 11 档内")
     elif kind == "ctype" and target not in CTYPE_ENUM:
-        warnings.append(f"target={target} 不在柜型四档规范名（20GP / 40HQ/HC / 40NOR / 45HQ/HC）内")
+        warnings.append(f"target={target} 不在柜型五档规范名（20GP / 40HQ/HC / 40GP / 40NOR / 45HQ/HC）内")
     source = str(row.get("source") or "manual").strip()
     if source not in ALIAS_SPACES:
         source = "manual"
@@ -5186,8 +6741,9 @@ def audit_hints(conn: sqlite3.Connection, group: Optional[str] = None,
         gset = [group]
     # 无 group/groups 时直接返回空（不统计）：前端必传 groups；空桶下循环 buckets[g] 会 KeyError
     if not gset:
-        return {"ok": True, "field_stats": {}, "defaults": []}
-    buckets: Dict[str, Dict[str, Any]] = {g: {"field_stats": {}, "defaults": []} for g in gset}
+        return {"ok": True, "field_stats": {}, "defaults": [], "sender_carriers": {}}
+    buckets: Dict[str, Dict[str, Any]] = {
+        g: {"field_stats": {}, "defaults": [], "sender_carriers": {}} for g in gset}
     scope_sql = scope_clause(conn, viewer, "json_extract(p.payload,'$.来源群')", "json_extract(p.payload,'$.航线')")
     scope_sql = " AND " + scope_sql if scope_sql else ""
     rows = conn.execute(
@@ -5224,6 +6780,56 @@ def audit_hints(conn: sqlite3.Connection, group: Optional[str] = None,
             ts = str(e.get("ts") or "")
             if ts > st["last_ts"]:
                 st["last_ts"] = ts
+    # 发送人→历史船司：只看待审和非驳回已审条目，按消息 ID 去重。
+    # 船司为空的行不参与，结果仅作为人工辅助，不自动写入当前条目。
+    carrier_rows = conn.execute(
+        "SELECT id, payload FROM pending_records p "
+        "WHERE kind IN ('rates','space') AND review_status IN ('awaiting','approved') "
+        + scope_sql + " ORDER BY id DESC LIMIT ?",
+        (AUDIT_SENDER_CARRIER_SCAN_LIMIT,),
+    )
+    global_sender_carriers: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for row in carrier_rows:
+        try:
+            payload = json.loads(row["payload"] or "{}")
+        except Exception:
+            continue
+        g = str(payload.get("来源群") or payload.get("source_group") or "").strip()
+        sender = str(payload.get("发送人") or payload.get("sender") or "").strip()
+        carrier = str(payload.get("船司") or "").strip()
+        if not sender or not carrier:
+            continue
+        message_time = str(payload.get("消息时间") or "")
+        message_key = str(payload.get("消息ID") or f"pending:{row['id']}")
+
+        def add_stat(target):
+            stat = target.setdefault(carrier, {"messages": set(), "entry_count": 0, "last_message_time": ""})
+            stat["messages"].add(message_key)
+            stat["entry_count"] += 1
+            if message_time > stat["last_message_time"]:
+                stat["last_message_time"] = message_time
+
+        add_stat(global_sender_carriers.setdefault(sender, {}))
+        if g in buckets:
+            add_stat(buckets[g]["sender_carriers"].setdefault(sender, {}))
+
+    def serialized_sender_carriers(sender_map):
+        return {
+            sender: [
+                {"carrier": carrier, "message_count": len(stat["messages"]),
+                 "entry_count": stat["entry_count"], "last_message_time": stat["last_message_time"]}
+                for carrier, stat in sorted(
+                    carriers.items(),
+                    key=lambda item: (-len(item[1]["messages"]), item[0]),
+                )[:AUDIT_SENDER_CARRIER_TOP_N]
+            ]
+            for sender, carriers in sender_map.items()
+        }
+
+    global_sender_carriers = serialized_sender_carriers(global_sender_carriers)
+    for g in gset:
+        buckets[g]["sender_carriers"] = serialized_sender_carriers(buckets[g]["sender_carriers"])
+        buckets[g]["sender_carriers_all"] = global_sender_carriers
     account = dict(conn.execute("SELECT * FROM operators WHERE name=?", (viewer,)).fetchone() or {}) if viewer else None
     from services.access_policy import record_in_scope
     for g in gset:
@@ -5240,7 +6846,8 @@ def audit_hints(conn: sqlite3.Connection, group: Optional[str] = None,
             b["defaults"] = [dict(r) for r in conn.execute(q, (exact, f"%|{g}"))]
     if len(gset) == 1:
         b = buckets[gset[0]]
-        return {"ok": True, "field_stats": b["field_stats"], "defaults": b["defaults"]}
+        return {"ok": True, "field_stats": b["field_stats"], "defaults": b["defaults"],
+                "sender_carriers": b["sender_carriers"], "sender_carriers_all": b["sender_carriers_all"]}
     return {"ok": True, "hints": {g: buckets[g] for g in gset}}
 
 
@@ -5264,15 +6871,16 @@ def group_accuracy_stats(conn: sqlite3.Connection, hours: Optional[int] = None, 
         if str(row["name"] or "").strip()
     }
     scope_sql = scope_clause(conn, viewer, "json_extract(p.payload,'$.来源群')", "json_extract(p.payload,'$.航线')")
-    scope_sql = " AND " + scope_sql if scope_sql else ""
-    rows = list(conn.execute(
-        "SELECT id, kind, payload, check_status, review_status, edit_log, created_at FROM pending_records p WHERE 1=1" + scope_sql
-    ))
-    # 时间过滤
+    where = "WHERE 1=1" + (" AND " + scope_sql if scope_sql else "")
+    args = []
     if hours:
         from datetime import datetime as _dt, timedelta as _td
         cutoff = (_dt.now(timezone(timedelta(hours=8))) - _td(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
-        rows = [r for r in rows if str(r["created_at"] or "") >= cutoff]
+        where += " AND created_at >= ?"
+        args.append(cutoff)
+    rows = list(conn.execute(
+        "SELECT id, kind, payload, check_status, review_status, edit_log, created_at "
+        "FROM pending_records p " + where, args))
 
     grp: Dict[str, Dict[str, Any]] = {}
     for r in rows:
@@ -5446,7 +7054,7 @@ def export_all(conn: sqlite3.Connection) -> Dict[str, Any]:
     """整库快照（备份 / 迁移用）。"""
     out: Dict[str, Any] = {"ok": True, "exported_at": now_cn()}
     # 会话令牌摘要属于短期认证状态，不应进入可携带的业务快照；导入后要求重新登录。
-    private_tables = PROSPECTOR_PRIVATE_TABLES | GROWTH_PRIVATE_TABLES
+    private_tables = PROSPECTOR_PRIVATE_TABLES | GROWTH_PRIVATE_TABLES | PARTNER_API_PRIVATE_TABLES
     tables = [t for t in DDL if t != "auth_sessions" and t not in private_tables]
     for t in tables:
         out[t] = [dict(r) for r in conn.execute(f"SELECT * FROM {t}")]
@@ -5464,9 +7072,9 @@ def load_snapshot(conn: sqlite3.Connection, snap: Dict[str, Any]) -> str:
     """
     if not isinstance(snap, dict):
         raise ValueError("snapshot must be an object")
-    private_tables = PROSPECTOR_PRIVATE_TABLES | GROWTH_PRIVATE_TABLES
+    private_tables = PROSPECTOR_PRIVATE_TABLES | GROWTH_PRIVATE_TABLES | PARTNER_API_PRIVATE_TABLES
     snapshot_tables = [t for t in DDL if t != "auth_sessions" and t not in private_tables]
-    missing = [t for t in snapshot_tables if t not in snap and t not in (PORT_ROUTES_TABLE, 'announcements',NOTIFICATION_TABLE,GROWTH_TABLE,ACTIVITY_TABLE,QUOTE_USAGE_TABLE,API_EVENT_TABLE,'sales_group_visits','item_feedback',*ADMIN_TABLES,*PUBLISHER_TABLES)]
+    missing = [t for t in snapshot_tables if t not in snap and t not in (PORT_ROUTES_TABLE, 'announcements',NOTICE_READ_TABLE,NOTIFICATION_TABLE,GROWTH_TABLE,ACTIVITY_TABLE,QUOTE_USAGE_TABLE,API_EVENT_TABLE,'sales_group_visits','item_feedback',*ADMIN_TABLES,*PUBLISHER_TABLES)]
     if missing:
         raise ValueError("snapshot missing tables: " + ", ".join(missing))
     parts = []
@@ -5475,7 +7083,13 @@ def load_snapshot(conn: sqlite3.Connection, snap: Dict[str, Any]) -> str:
         # 登录态不属于业务快照；导入后统一失效，避免旧 cookie 跨恢复继续可用。
         conn.execute("DELETE FROM auth_sessions")
         for private_table in private_tables:
-            conn.execute("DELETE FROM " + private_table)
+            if getattr(conn, "engine", "sqlite") == "postgres":
+                exists = conn.execute("SELECT to_regclass(?)", (private_table,)).fetchone()[0]
+            else:
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (private_table,)).fetchone()
+            if exists:
+                conn.execute("DELETE FROM " + private_table)
         # Relation restoration follows its parents; old snapshots rebuild from legacy route.
         conn.execute("DELETE FROM port_routes")
         for t in snapshot_tables:
@@ -5525,10 +7139,19 @@ def agent_master_ensure(conn, body):
     note = "Agent verified " + json.dumps({"group": group, "message_id": body["message_id"],
         "evidence": evidence, "actor": body.get("_actor") or "agent"}, ensure_ascii=False)
     if entity == "port":
-        previous = conn.execute("SELECT name,country,active FROM ports WHERE name=?", (row["name"],)).fetchone()
+        previous = conn.execute("SELECT name,country,active,kind,note FROM ports WHERE name=?", (row["name"],)).fetchone()
         if previous:
             if previous["country"] != row["country"] or not previous["active"]:
                 raise ValueError("existing port conflicts; additive repair will not overwrite it")
+            if row["kind"] == "both" and previous["kind"] in ("pol", "pod"):
+                merged_note = "\n".join(filter(None, (str(previous["note"] or "").strip(), note)))
+                conn.execute("UPDATE ports SET kind='both',note=?,source='agent_verified' WHERE name=?",
+                             (merged_note, row["name"]))
+                conn.commit()
+                invalidate_master()
+                return ok({"entity": entity, "action": "widened", "key": row["name"]})
+            if row["kind"] != previous["kind"]:
+                raise ValueError("existing port kind conflicts; only widening to both is allowed")
             return ok({"entity": entity, "action": "existing", "key": row["name"]})
         result = master_save(conn, "ports", dict(row, active=1, source="agent_verified", note=note))
     else:

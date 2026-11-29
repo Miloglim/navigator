@@ -1,5 +1,146 @@
 # HTTP 契约
 
+## 待审核原位编辑与同步（6.124.0）
+
+- `POST /api/pending/update` 返回校验结果；前端保存主键字段后不得因此整页重载待审核列表，应保留当前卡片、展开编辑区、滚动位置和来源组。
+- `POST /api/pending/sync` 的 `preview:true` 仍只读扫描当前锚点来源组内同字段、同旧值的其他待审条目；多项字段预览由前端并行请求，并可短时缓存。
+- 执行同步时仍传审核员确认过的 `ids`，服务端逐条复核来源身份、旧值、待审状态和强匹配字段。成功响应新增 `synced_rows`：`[{id,check_status,errors,resolved,action,target_key}]`；`id` 只包含实际改动成功的其他条目，锚点条目已在编辑保存时更新。
+- 前端以 `synced_rows` 原位更新当前来源卡，不再成功同步后重载整页。批量同步只改值，不放行；同步后校验未过的条目仍保持待审并显示失败原因。
+
+## 销售高级查询（6.122.0）
+
+- `GET /api/rates` 与 `GET /api/rates_grouped` 新增 `sender` 多值筛选：同字段按 OR，与现有起运港、目的港、船司、航线、柜型和日期条件按 AND 组合。
+- 新增 `etd_since=YYYY-MM-DD`：仅返回 `etd` 非空且不早于该 ISO 日期的记录。现有 `valid_since=YYYY-MM-DD` 继续按有效期截止日不早于所选日期筛选，即“该日期及之后仍有效/生效”的记录。
+- 前端高级查询默认收起，展开后提供航线、有效期从、船期从和发送人。有效期/船期使用现有单日期日历选择器，选择后显示完整 ISO 日期；发送人复用主数据联想多选组件。
+- 无效 ISO 日期返回 `ValueError`；发送人只按规范发送人文本精确匹配，不把任意模糊输入扩成全库匹配。
+- `GET /api/bootstrap` 返回 `features.advanced_query=true` 时前端才显示高级查询；旧后端没有该能力标记时始终隐藏，避免筛选控件存在但参数未生效。
+- `GET /api/bootstrap` 同时返回统一应用版本 `version`（当前 `6.128.0`）；左上角品牌区只展示后端返回值，不在 HTML 另写版本号。
+
+## 外部合作伙伴只读运价 API（6.121.0）
+
+- 账号资料页通过 `GET /api/account/partner-credentials` 查看本人密钥列表，通过 `POST /api/account/partner-credentials` 管理多把命名密钥：创建传 `{action:"create",name}`，撤销传 `{action:"revoke",credential_id}`；撤销直接删除记录，四个业务角色只能操作自己的密钥，Agent 与匿名请求拒绝。
+- 明文 Secret 只在创建响应中返回一次，服务端只保存 SHA-256 摘要。凭证删除、账号停用、强制改密或角色失效后，Bearer 请求立即拒绝。
+- 外部只读接口为 `GET /api/partner/v1/rates`、`GET /api/partner/v1/rates/{rate_id}`、`GET /api/partner/v1/rates/changes`，使用 `Authorization: Bearer <client-secret>`。`GET /api/partner/v1/docs` 提供中文接口文档，`GET /api/partner/v1/openapi.json` 返回统一的 `{ok,data:{spec}}` 包装规范。
+- 运价列表支持高定制组合查询：`origin/destination` 各最多 3 个港或港群，`carrier` 最多 10 个代码，`container_type` 最多 5 个柜型，`trade_lane` 最多 10 条航线；同字段多值按 OR，不同字段之间按 AND。另支持 `valid_on/valid_since/include_expired/updated_since/keyword`、`sort/direction` 与 `cursor/limit` 分页。`q` 是 `keyword` 的简写。
+- `GET /api/partner/v1/rates/facets` 从当前公开运价汇总 `trade_lane/origin/destination/carrier/container_type` 的实际可查值、类型和数量；`GET /api/partner/v1/rates/suggest?dimension=origin&query=rot` 返回单维度精确候选。两者复用列表筛选条件，suggest 只按候选值嵌入匹配，不自动把模糊词当查询参数。接口不枚举停用主数据或内部来源。
+- `trade_lane=OTHER` 可查询未识别或空航线的公开运价；facet 返回 `OTHER` 时，客户端可原样传回列表。
+- 输出固定为英文航线名和客户可见字段，不返回来源群、原文、图片、内部备注、审核信息或中文状态。客户请求日志只保存白名单查询条件和最多 20 条公开运价预览。
+- 不开放独立主数据 API。港口、港群、船司和航线仅作为运价查询条件使用，不能通过合作伙伴接口枚举或修改主数据。
+- `origin/destination` 接受规范英文名或中文名称，服务端按港口主数据和别名归一后查询，返回仍使用标准英文港名；`carrier` 继续只接受船司代码。
+- 输出序列化不再因航线为空或未映射而丢弃报价；无法映射时 `trade_lane=OTHER`，价格与其他公开字段照常返回。`origin/destination` 含中文时仍会因无法归一而过滤，不能返回中文港名。
+- `trade_lane=EUROPE & MEDITERRANEAN` 汇总欧基港、地西、地中海、地东、地黑、黑海、亚得里亚海、北非、希腊、北欧和波罗的海；也支持 `EUROPE BASE PORTS`、`WEST MEDITERRANEAN`、`EAST MEDITERRANEAN`、`MEDITERRANEAN & BLACK SEA`、`MEDITERRANEAN`、`ADRIATIC`、`BLACK SEA`、`NORTH AFRICA` 等细分值。输入同时接受英文代码和中文名称，返回结果统一输出英文代码。
+- `changes` 以 `updated_since` 拉取正式运价的新增、变更和生命周期状态；当前删除仍通过有效期或明细查询判断，不返回内部待审核数据。
+- `GET /api/admin/partner-api/overview?days=30&hide_admin=1` 仅允许账号名精确为 `admin@yqn.com` 的管理员读取；角色为管理员但账号名不同也返回 403。默认隐藏管理员账号自己的密钥和调用，只有显式传 `hide_admin=0` 才统计；返回有效密钥、接入账号、24 小时/7 天调用、失败数、14 天趋势、客户排名、接口分布与最近 100 条调用明细。
+- Partner API 每次成功认证的客户请求写入 `partner_api_request_events`，仅保存密钥编号、客户 ID、接口模板、状态、错误码、耗时、来源 IP 和时间；不保存请求正文、响应正文或客户端密钥。统计写入失败不得阻断客户查询结果。
+- 请求明细同时保存白名单查询条件、返回条数、字段完整率、有效/过期/替代数量和最多 20 条运价结果预览。管理页按客户展开即可看到本次请求条件、输出质量与具体 `rate_id`、港对、船司/柜型、价格和有效期。
+
+## 钉钉运价推送（6.113.0）
+
+- `POST /api/quote-deliveries/dingtalk` 只接受已登录网页会话，Agent Token、Prospector Bearer 和匿名请求拒绝。请求体字段为 `{title?,content,quote_ids?,request_id?,confirm}`；`confirm` 必须为布尔值 `true`，不接收任意收件人、手机号或 DWS 凭据。
+- 收件人由服务端当前网页登录邮箱与当前 DWS 登录账号邮箱强制匹配，再用 DWS 返回的稳定 `userId` 发给本人。邮箱不一致时拒绝发送，不按姓名或历史 ID 猜人。
+- 接口返回 `{ok,data?,error?}`。成功数据包含 `recipient/user_id/message_id/delivery_status/verified/idempotency_key`；发送后必须用 `+messages-query-send-status` 读回 `openTaskId` 对应的消息引用，不能只凭命令退出码宣称送达。
+- 同一账号、同一内容、同一 `request_id` 生成相同幂等键；DWS 对重复请求返回冲突时按重复提交处理，不重复发送。
+
+## 公告更新红点（6.107.0）
+
+- `GET /api/notices/unread` 只读取当前登录账号的未读公告数。未读按账号、公告 ID 和当前 `revision` 派生；自己发布的公告不计入自己的红点，过期与已删除公告不计入。
+- `POST /api/notices/read` 请求体为 `{}`，把当前账号已看到的有效公告版本写入 `announcement_read_receipts`。同一公告后续 `revision` 增加时重新变为未读；不能只比较秒级 `updated_at`。
+- 两个接口接受所有已登录业务角色，匿名、Agent Token 与 Prospector Bearer 拒绝。客户端不能指定账号或公告 ID。
+
+## 公告全角色开放（6.104.1）
+
+- `GET /api/notices` 和公告发布、编辑、删除、置顶请求接受所有已登录业务角色：`sales/operator/admin/superadmin`。匿名用户、Agent Token 和 Prospector Bearer 仍无权访问。
+- 非管理员只能编辑、删除自己的公告；管理员和超级管理员可管理全部公告。`pending=1` 的置顶审核列表和批准/驳回仍只允许管理员角色。
+- 公告页签在前端固定位于“报价表”之后；“我的航线”权限不变，仍只对管理员和超级管理员开放。
+
+## 公告周报静态图片（6.102.1）
+
+- `GET /assets/notice-weekly/<name>.png` 只读取 `web/notice-weekly/` 中由小写字母、数字和连字符组成的固定 PNG 文件名，不接受子目录、路径穿越或其他扩展名。
+- 成功响应为 `image/png`，文件名不可变并使用长期缓存；不存在的合规文件名返回 404 `{ok:false,error,code}`。公告 HTML 清洗只允许该固定路径模式与既有 data URL 图片，不开放任意外部图片地址。
+- 周报正文仍通过 `POST /api/notices/save` 的范围、标签和 HTML 清洗规则写入；图片路径只作为公告内容资源，不改变公告接口权限或数据返回结构。
+
+6.103.1 起 `GET /api/notices` 在同一 `data` 中新增 `group_regions`，格式为 `{群聊名称: 归属区域}`；原 `groups` 名称数组保持不变。该映射只由启用群聊库派生，供公告筛选按区域展示，不写数据库，也不改变 `groups` 查询参数语义。
+
+## 管理员专属航线与公告权限（6.100.0）
+
+- `GET /api/sales/route-updates`、航线关注增删和阅读水位接口只允许 `admin/superadmin`；销售、航管、匿名、Agent 和 Prospector Bearer 均拒绝。角色限制由服务端执行，前端隐藏页签只作界面呈现。
+- `GET /api/notices`、公告保存、删除和置顶接口同样只允许 `admin/superadmin`。公告置顶通知的既有审核身份规则不变。
+
+## 航线价格历史折线图（6.99.0）
+
+- `GET /api/sales/route-updates` 的每条报价快照新增 `price_history`：按柜型返回从旧版本到当前版本的 `{at,price,currency,valid_from,valid_to,entry_id,is_current}` 点，使用报价更新时间 `synced_at` 作为折线图时间轴。
+- 历史点沿 `freight_items.supersedes` 最多追溯 12 层；缺失父版本或遇到环时停止，不补造数据。没有历史链的新当前报价只返回当前点，前端仍可绘制单点。
+- 历史点只用于同一航线、船司、柜型的价格趋势比较。不同币种不得共用一条价格轴，前端按币种切换分别绘制。
+- 每个关注项的 `inquiry.prices` 保留当前账号今年以来的全部内询价格点（包含已过期报价），`inquiry.active_prices` 只保留当前有效内询报价，并继续用于最低价和内询明细；`lowest_by_container` 只从 `active_prices` 计算。该历史不通过主动回补公司接口生成，只随用户真实查询自然积累。
+- 6.130.1 起价格趋势继续使用群运价 `price_history`，不会因为内询历史缺失而回退失败；内询价格历史保留供后续功能使用，但当前不主动请求公司年度历史。
+
+## 我的航线关注与报价快照（6.97.0）
+
+- `GET /api/sales/route-updates?days=7&limit=50` 返回当前登录账号的关注项、常用航线建议和已发布运价快照。`days` 只决定“新增/价格变化”的识别窗口，当前有效报价不因窗口过期而隐藏；最多读取 2000 条源行，响应默认 50 行、最大 100 行。
+- `POST /api/sales/route-watches` 新增起运港、目的港、航线或 `POL+POD` 常用航线关注，最多 20 项。body 只接受 `{kind,pol,pod,route}`；服务端先剥离会话自动附加字段，再按主数据解析规范名。`POST /api/sales/route-watches/delete` 只能删除本人关注。
+- `POST /api/sales/route-updates/read` 更新本人阅读水位。关注项和阅读水位都从登录会话绑定账号，客户端不能指定他人 `user_id`；Agent、Prospector Bearer 和匿名请求无权访问。
+- 6.100.0 起以上航线接口进一步限制为管理员与超级管理员；销售和航管无权读取或写入。
+- 常用建议从本人近 30 天 `sales_search` 派生，使用 7 天半衰期权重排序，同时返回原始次数和权重分数。更新事实从 `freight_items.supersedes` 现算，不新增更新事件表。
+- 同一航线、船司、柜型的不同有效期、ETD、服务、目的码头或来源群必须保留为不同报价快照，不能只按船司和柜型折叠。每条快照可同时带降价、涨价、新增、有效期货和命中关注项。
+
+## 待审核与消息实时版本（6.96.0）
+
+- `GET /api/live-revision` 仅允许登录浏览器会话读取，不支持 Agent、Prospector Bearer 或匿名访问。返回统一信封 `{ok,data}`：`data.pending` 仅对有航管入口的角色返回 `{revision,awaiting_count}`；`data.notifications` 只返回当前账号的 `{revision,unread_count}`。不返回价格、消息正文、账号标识、通知明细或凭据。
+- 服务端由一个后台 broker 每 2 秒读取待审核队列和个人通知的轻量版本；每个页面只读取内存快照，不重复扫库。服务重启后首次请求会重新生成当前版本。
+- 浏览器只在页面可见时每 3 秒读取一次快照，网络失败退避到 10 秒；收到版本变化后更新未读角标，消息中心正在显示时刷新当前列表。待审核页仅在当前待审页签、没有展开编辑卡、正在保存或可见确认弹窗时局部刷新；否则保留变更标记，等编辑结束约 2 秒后再加载。原有 10 分钟整页版本检查继续作为请求长期失败时的兜底。
+
+## 公司内询更新与航管联系人（6.89.0）
+
+- `GET /api/company-rates/tasks` 的每个公司商品继续原样保留公司接口字段；内询单读取 `business_update_date` 作为公司“更新时间”，单位为毫秒时间戳，并按北京时间显示为 `MM-DD HH:mm`。
+- 航管联系人读取 `wonUser`：`userName` 为可见姓名，`branchShortName` 是公司侧组别，仅作为链接悬停提示，不显示成 Navigator 团队；联系跳转优先使用 `dingAccount`，缺失时回退 `dingUserId`，生成 `dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=...`。没有联系标识时只显示姓名，不伪造跳转。
+- `get_product_list` 可能对同一商品持续返回 `wonUser:null`，即使公司网页显示航管且按有效期重查也不保证补齐。此时接口和界面必须如实标记“接口未返回”；`item_create_user_id` 不是航管身份，不得用历史同 ID 记录反推姓名。只有公司接口返回 `wonUser` 或接通权威用户目录后才能补全。
+- 这两个字段随 `company_rate_results.items_json` 原样缓存，不新增数据库列或请求参数；旧任务已保存的原始结果在刷新页面后同样可以显示。
+
+## 页面停留失联保留（6.87.0）
+
+- `POST /api/presence/close`：仅登录账号可调用。body 为 `{client_id,page_instance_id}`；只删除当前账号、当前浏览器标签页且页面实例完全匹配的记录。用于正常关页或退出登录，不用于判断账号离线。
+- `POST /api/presence/heartbeat` 保持原有字段；服务端把 75 秒视为“心跳失联阈值”，不再删除页面。页面恢复心跳后自动回到 `active`，页面开始时间和累计停留时长继续保留。
+- `GET /api/admin/page-sessions` 增加 `retention_seconds,total_active,total_lost`。每行增加 `seconds_since_heartbeat` 和 `activity_status=active|lost`；`lost` 页面继续返回，直到显式关闭、超过 30 天安全保留期、触发最大记录保护或服务重启清空内存。
+- 强制刷新只统计并下发给命令生成时仍为 `active` 的页面；`lost` 页面仍留在列表里，但不会被计为可立即刷新页面。
+
+## 页面停留强制刷新（6.84.0）
+
+- `POST /api/admin/page-sessions/force-refresh`：仅管理员。无请求字段，统一返回 `{ok,data}`；`data` 包含 `command_id`、`requested_at`、`requested_by`、`affected_pages` 和 `delivery_within_seconds`。
+- 命令保存在页面停留服务进程内存中，`affected_pages` 是广播时仍有心跳的页面会话数；6.87.0 起失联页不计入。目标页面下一次 `POST /api/presence/heartbeat` 时，若尚未确认该命令，响应额外带 `data.force_refresh`。
+- 浏览器在心跳 body 增加可选的 `force_refresh_ack`。收到命令后先按当前标签页保存命令编号，再整页重载；重载后的心跳回传该编号，同一命令不再下发，避免刷新循环。
+- `GET /api/content-version` 的 data 增加 `web_version:{time,digest,file_count}`；顶栏长开页面用数据载荷和网页摘要共同判断是否需要整页更新。
+
+## 销售首屏一页预览（6.82.0）
+
+`GET /api/rates_grouped?preview=1&limit=50&offset=0` 只用于未提交查询时的首屏占位预览。前端先完成页面外壳，再通过 `requestIdleCallback` 延迟请求（最长等待 1.5 秒）；用户先主动查询时取消尚未执行的预览，避免重复请求。服务端按最新消息分批读取，累计到够当前一页的有效报价后立即停止，不计算完整总数，也不返回预览条目的历史版本；响应增量带 `preview:true`，此时的 `total` 只表示本页预览条数，前端不显示分页器或“完整总数”。
+
+用户提交销售查询时不传 `preview`，继续使用原有完整过滤、排序、总数和历史版本口径。首屏预览和刷新只读取本地运价，不创建内询单或船司线上查价任务；主动点击查询后，内询单仍按既有流程自动发起。
+
+## 页面停留与网页版本（6.74.0）
+
+- `POST /api/presence/heartbeat`：仅登录账号可调用，匿名和采集 Agent 不记录。body 为 `{client_id,page_instance_id,page,web_version,web_version_time,data_signature,data_checked_at,force_refresh_ack?}`；两个 ID 各 16–96 字符，页面最多 160 字符。`page_instance_id` 缺省时服务端从旧版 `client_id` 生成兼容标识，避免部署时已经打开的页面反复报错。服务端绑定会话账号、角色和客户端 IP，不接受客户端指定用户。浏览器每 20 秒上报；同一标签页用 `page_instance_id` 区分刷新前后，刷新时从新实例重新计算停留时长。
+- `GET /api/admin/page-sessions`：仅管理员。返回 `{checked_at,session_ttl_seconds,total_users,total_pages,web_version,data_version,sessions}`。`sessions` 每个浏览器标签页一行，包含账号、页面、开始时间、最后心跳、已挂时长、网页版本、数据检查时间、客户端 IP 以及 `version_status/data_status=current|stale|unknown`。6.87.0 起 75 秒无心跳只标记失联并继续保留，不代表账号离线。
+- 页面记录保存在服务进程内存，不新增数据库表；服务重启后由仍在运行的浏览器在下一心跳重新登记。
+- 网页版本取 `web/` 下全部 HTML、JS、CSS 的联合 SHA-256 短指纹和最新修改时间。数据版本沿用 `/api/content-version` 的载荷签名，用于识别页面挂着但本地数据未刷新。
+
+## 销售查询选择频次（6.61.0-dev.6）
+
+`GET /api/sales/port-habits?limit=8` 仅允许已登录的产品账号读取本人最近 30 天的主动销售查询选择频次；账号由会话绑定，不接受客户端传入 `user_id`，采集 Agent 与 Prospector Bearer 调用不获得该能力。`limit` 缺省为 8，服务端收敛到 1–20。
+
+统一返回 `{ok,data}`，`data` 为 `{window_days:30,half_life_days:7,recent_days:1,recent_burst_min:3,pol:[...],pod:[...],carrier:[...]}`。每一行包含规范名 `name`、`kind:"port|port_group|carrier"`、原始次数 `count`、今日查询次数 `recent_count`、加权分数 `score` 和 `last_searched_at`。`score` 按距今天数应用 7 天半衰期，并保留三位小数；当天同一目标出现至少 3 次时进入“当前活跃”优先层，层内按今日次数和长期加权分数排序，其余目标继续按半衰期总分排序。单次新查询不会仅凭时间新抢占历史高频目标。起运港、目的港与船司分开统计；同一次查询中的重复选择只计一次，港群按用户选择的港群计一次，不展开成员港。销售查询候选旁显示 `t½ 权重`，悬停提示保留“近30天 N 次，今日 N 次”。
+
+数据直接派生自已有的 `user_activity_events` 主动查询记录，不新增表。只有带 `activity=intentional` 的销售查询进入统计，翻页、排序、自动加载及实时船司查价不计入。无法归一到当前主数据的旧名称、歧义名称和停用港口不返回。
+
+## 公司查价港口输入（6.60.26）
+
+`POST /api/company-rates/query` 和 `POST /api/company-rates/realtime` 的 `pol/pod` 只接受标准港口名称。输入港群名称或港群别名时返回参数错误，错误信息明确要求改填标准港口，且不创建公司外部任务。该限制只作用于公司内询和船司线上查价；本地 `/api/rates_grouped`、`/api/space_grouped` 仍按港群双向展开。
+
+本地多港/港群结果（6.79.0）在每条运价/舱位行增加只读 `pol_matches`、`pod_matches` 字符串数组，分别表示查询条件与该行起运港/目的港实际命中的具体规范港。字段由查询时派生，不写入数据库；`/api/rates` 和 `/api/rates_grouped` 均返回。前端报价选择使用命中数组作为具体港口快照，不能把港群名直接带入报价表。
+
+## 亏舱费金额与币种（6.81.0）
+
+运价和舱位共用 `亏舱费`、`亏舱费币种` 两个输入字段，分别落 `dead_freight`、`dead_freight_currency`。`亏舱费` 仍为非负整数金额；`亏舱费币种` 是独立三位币种代码，默认 `USD`，不得复用海运费 `币种` 或 `currency`。例如原文 `亏舱费CNY300/柜` 保存为金额 `300`、亏舱费币种 `CNY`。待审核编辑、机械校验、放行重校验、业务表、销售详情和反馈字段均使用同一个契约；旧记录缺少该列时按 USD 兼容。
+
 ## 2026-10-23 运价币种字段
 
 - 运价 records 新增可选 `币种`，支持三位英文代码并归一常见写法（美元/美金→USD、人民币/RMB→CNY、欧元→EUR）；缺省为 `USD`。
@@ -13,6 +154,13 @@
 - `POST /api/message-board/create`：接收`{content}`，正文去除首尾空白后1至1000字。作者ID和显示名只取当前服务端会话，客户端字段无效。返回`{ok:true,data:{post}}`。
 - 留言按纯文本保存并在前端转义，不接收HTML、图片或附件。Agent令牌不能读写留言板；接口异常沿用统一`{ok:false,error,code?}`返回。
 - 网页登录不再暴露初始化管理员或bootstrap token。`/api/auth/setup`不是注册路由；旧本地模式只能在服务器控制台运行`ops/bootstrap_admin.py`。
+
+## 认证用户源文件预览（6.70.0）
+
+- 正式和开发环境均向已登录用户开放 `GET /api/dev/source-files?message_id=<消息ID>`，返回 `{ok:true,data:{files:[{name,run_id,sheets,preview,truncated,workbook}]}}`；`workbook` 为有大小上限的只读工作表模型，`preview` 保留为文本兜底。
+- `workbook` 只包含渲染所需的工作表名、列宽、行高、可见范围单元格、合并跨度及去重后的单元格样式，不返回源文件路径。页面可据此保留字体、填充、边框、对齐和日期显示格式；超过行、列、单元格或文本上限时标记截断。
+- 服务端只读本机编排器 `control.sqlite3`，按消息 ID 精确匹配最近批次，并只读取 prepare 的文档投影；不返回磁盘路径、不提供原文件下载。
+- 预览内容最多 60000 字，超出部分标记 `truncated`；所有已登录业务角色可用，匿名请求为 401，Agent 凭据无权访问。
 
 ## 2026-10-21 Prospector 客户端下载
 
@@ -52,15 +200,15 @@
 
 本次不增删HTTP接口。查询勾选只生成浏览器报价草稿，编辑、列操作、恢复格式及复制均不调用业务写接口；草稿格式与存储范围见 [架构基底](架构基底.md) 中“报价草稿与邮件复制”。舱位草稿只导入 CARRIER、POL、POD、ETD、ETA、VESSEL No.、TYPE、O/F、ROUTE、TT，其中O/F来自 `totalOceanPriceUsd`；`totalPrice` 不导入草稿单元格或邮件正文。
 
-## 销售柜型单选与实时复用（6.37.1）
+## 销售柜型多选与实时独立（6.79.0）
 
-销售查询的 `ctype` 前端限定为可取消的单选：选中时只提交一个台账规范柜型 `20GP|40HQ/HC|40NOR|45HQ/HC`，再次取消后省略该参数，表示不限制柜型。公司运价接口仍返回上游完整产品，前端结果表及加入报价表的数据按当前单选柜型裁剪；未选择时展示全部台账规范柜型。后端保留既有逗号多值兼容能力供旧调用方使用，不代表当前页面允许多选。
+销售查询的 `ctype` 前端支持多选：未选择时省略参数表示不限柜型，多选时提交逗号分隔的台账规范柜型 `20GP|40HQ/HC|40NOR|45HQ/HC`，后端按命中任意所选柜型过滤。公司运价接口仍返回上游完整产品，前端结果表及加入报价表的数据只展示所选取柜型的价格。线上查价另有独立柜型状态，不读取这里的多选集合。
 
-船司线上查价不再维护第二份柜型选择，`container_id` 必须由销售主查询的当前柜型映射得到：`20GP→1`、`40HQ/HC→12`、`40NOR→20`。未选柜型时不创建实时任务并提示先选择；台账支持但上游实时接口未声明的 `45HQ/HC` 同样不创建任务。公司接口的 `40GP→11` 能力仍保留在服务端契约，当前销售台账没有40GP独立规范档，因此页面不提供该入口，不能把40GP归并成40HQ/HC。
+6.79.0 起船司线上查价使用独立组件：起运港、目的港、船司和柜型都取组件自身状态，主查询柜型多选不会阻断或改写线上查价。`container_id` 由组件柜型映射得到：`20GP→1`、`40GP→11`、`40HQ/HC→12`、`40NOR→20`；未选择受支持柜型时不创建实时任务并提示先选择。起运港和目的港默认跟随主查询，不显示额外同步开关；用户手动增删线上港口后自动停止跟随并保留手工条件。主查询港群同步时展开为具体港口并最多取 3 个。台账支持但上游实时接口未声明的 `45HQ/HC` 不创建任务。2026-11-02 起销售台账正式提供独立 `40GP`，公司接口和本地入库都直接使用该五档值。
 
 ## 船司实时查价柜型（6.37.0）
 
-`POST /api/company-rates/realtime` 的 `container_id` 每次只允许一个正整数：`1=20GP`、`11=40GP`、`12=40HQ/HC`、`20=40NOR`。同时须提交正数 `weight` 和至少一个船司；未知柜型编号返回400，不创建外部任务。查询任务的 `query.container_id` 是结果展示及舱位报价所用柜型的唯一依据。6.37.1起页面改为复用销售主查询柜型，不再默认选择或维护第二份实时柜型控件；实时价仍只在用户显式点击后调用。
+`POST /api/company-rates/realtime` 的 `container_id` 每次只允许一个正整数：`1=20GP`、`11=40GP`、`12=40HQ/HC`、`20=40NOR`。同时须提交正数 `weight` 和至少一个船司；未知柜型编号返回400，不创建外部任务。查询任务的 `query.container_id` 是结果展示及舱位报价所用柜型的唯一依据。6.79.0 起页面使用独立的线上查价柜型控件，默认 `40HQ/HC`，不再读取销售主查询的柜型集合；实时价仍只在用户显式点击后调用。
 
 ## 实时交叉查询覆盖（6.35.1）
 
@@ -77,6 +225,10 @@
 ## 公司有效期筛选修正（6.34.3）
 
 销售公司运价单日选择仅提交 `valid_from`（所选日期北京时间00:00的毫秒时间戳），省略 `valid_to`，表示当天仍有效及之后生效的报价。此单边筛选继续按原响应中的班期编号补取独立报价，补查返回已在该日期之前失效的报价不加入结果。仅显式提交 `valid_to` 的有界查询保留原范围路径；取代6.33.2中所有显式日期一律跳过补查的描述。实时价格独立ETD仍传当日起止两个时间戳。
+
+### 公司内询分页与关联班期完整展示（6.100.2）
+
+`isLast` 必须兼容数字 `0/1`、布尔值和字符串，不能用身份判断把数字 `0` 当成 `False`；同时使用 `totalPage` 和重复页指纹防止漏页或重复页。公司列表的 `total` 包含 `schedule_list/comments_list` 引用的班期产品，不能只按顶层 `content` 数量判断完整性。缺失班期必须优先在请求模型传 `product_id` 精确回查其自身商品和 `product_price`，日期查询仅作兜底；始终不得复制父商品价格。精确和日期回查都未取得价格时才生成“待补价”占位行，补查确认已过期的产品不得以占位行重新出现。
 
 ## 公司接口映射管理（6.34.0）
 
@@ -97,7 +249,7 @@
 6.33.2：无日期筛选的公司列表按 `schedule_list.product_id` 核对产品覆盖，并用响应 `comments_list.validFrom` 向同一列表接口补查各产品自己的价格和有效期。显式日期筛选不扩大范围。单组合最多20个补查日期，每次最多20页。若补查只返回关联这些编号的其他有价记录，而没有对应编号自身的价格记录，编号保存在 `_company_associated_unpriced_products`；若连关联有价记录也未找到，则保存在 `_company_missing_products`。两种情况均使任务为 `partial`，前者不在销售结果页另行显示编号提示，但不得把关联记录的价格复制或归属给班期编号；后者仍显示缺价提示。以上内部字段不作业务价格。结果及来源开关仅在销售运价页显示，其他页及切页后收到的响应保持隐藏。
 
 - `POST /api/company-rates/query`：登录的管理员、航管或销售创建公司运价异步任务。请求为 `{pol:[string],pod:[string],carriers:[string],valid_from?,valid_to?}`；起运港和目的港必填且各自去重后最多 3 个，港口组合仍最多 20 个。立即返回 `{ok:true,data:{task_id,cached}}`，其中 `cached` 为同账号、同类型、同查询签名且仍有效的最近任务，可能为空。
-- `POST /api/company-rates/realtime`：同一权限创建船司实时价任务。除上述字段外须按6.37.0契约提交一个 `container_id` 和正数 `weight`，且至少一个船司。实时价只在用户显式点击后调用。
+- `POST /api/company-rates/realtime`：同一权限创建船司实时价任务。除上述字段外须按6.79.0契约提交一个 `container_id` 和正数 `weight`，且至少一个船司；`pol`、`pod`、`carriers` 来自线上查价独立组件，不受主查询组件状态影响。实时价只在用户显式点击后调用。
 - `GET /api/company-rates/tasks?id={task_id}`：只允许任务所属账号读取，返回状态 `queued|running|complete|partial|failed`、各港口组合结果、单组合错误和每组结果的 `fresh` 标记。读取不触发外部请求。
 - 三个接口均使用统一 `{ok,data?,error?}` 信封。请求错误返回 400，匿名返回 401，无权限或读取他人任务返回 403/404。外部任务失败只改变该任务状态，不改变 `/api/rates`、`/api/space` 的响应和时序。
 
@@ -125,11 +277,11 @@
 
 新提交报价识别NEB、NE ports、北巴后归一为Brazil North Ports；旧报价原值保留。销售pol/pod过滤兼容港群别名，nogroup=1仍匹配该港群的所有登记别名，但不展开成员。维护同方向重复港群识别名返回错误，不能按先后顺序覆盖。
 
-销售 `pol/pod` 参数默认只执行结构化港口匹配与默认港群展开。传 `global_query=1` 时，港口词才额外 OR 匹配 `message_text/remark`，用于“附带消息原文查询”。独立 `q` 仍可用于原文关键词搜索，并与 `pol/pod` 按 AND 组合。
+销售 `pol/pod` 参数默认只执行结构化港口匹配与默认港群展开；已填写的起运港、目的港和船司始终按 AND 组合，同一字段内的多值按 OR。传 `global_query=1` 时，在共同范围条件下按两个分支取并集：`结构化起运港 AND 结构化目的港`，或 `原文/备注包含起运港词 AND 原文/备注包含目的港词`。这样保留原始港口条目，同时纳入完整原文关键词条目，不额外放行只满足一端字段、另一端只在文本出现的混合结果。航线、柜型、有效期、来源群、日期等条件继续作为两个分支的共同约束。独立 `q` 仍可用于原文关键词搜索，并与其他条件按 AND 组合。
 
 ## 名称识别（6.21.0，shadow阶段）
 
-`POST /api/master/resolve`输入`{source_group?:string,items:[{type:"pol"|"pod"|"carrier"|"route",value:string}]}`。单次1至200项，每个名称及来源群最多256字符。返回`{ok:true,data:[{input,entity,canonical,status,candidates?}]}`，顺序数量与输入一致。entity为port/port_group/carrier/route；status为resolved/unknown/ambiguous/invalid_target；仅resolved提供规范名，其他状态canonical/entity为null，歧义可列候选。顶层ok表示请求有效，不代表全部名称成功。格式错误沿用HTTP400结构化错误。
+`POST /api/master/resolve`输入`{source_group?:string,items:[{type:"pol"|"pod"|"carrier"|"route",value:string}]}`。单次1至200项，每个名称及来源群最多256字符。返回`{ok:true,data:[{input,entity,canonical,status,candidates?}]}`，顺序数量与输入一致。entity为port/port_group/carrier/route；status为resolved/unknown/ambiguous/invalid_target；仅resolved提供规范名，其他状态canonical/entity为null，歧义可列候选。港口字段先按完整原文匹配，未命中时再按逗号前港名匹配，兼容`Gdansk, Poland`、`Riga ,LV`等国家限定写法；含逗号的正式港名只要完整值精确存在仍优先。顶层ok表示请求有效，不代表全部名称成功。格式错误沿用HTTP400结构化错误。
 
 会话或采集凭据鉴权，销售、航管、管理员和Agent可读，匿名拒绝。只查询已启用主数据，不插入港口、港群或别名。群作用域先于全局别名，但不得覆盖另一个已登记规范名；折叠后规范名冲突仍拒绝。港群遵循pol/pod/both适用方向，别名目标须为该方向现有规范名，复合目标不偷偷拆解。
 
@@ -156,10 +308,18 @@
 
 ## 账号消息中心 HTTP（6.13.3，2026-09-30）
 
-- `GET /api/notifications?limit=20&offset=0&unread=1` 只返回当前登录账号自己的消息；`unread=1` 仅看未读。`GET /api/notifications/unread-count` 返回 `{ok:true,data:{count}}`。管理员、航管、销售均可用，匿名为 401，Agent 凭据为 403。
-- `POST /api/notifications/read` 接收 `{id}` 或 `{all:true}`，只能修改当前账号的已读状态。`POST /api/notifications/action` 接收 `{id,action}`，当前 action 仅为 `approve` 或 `reject`，且只对本人收到、尚未处理的公告置顶申请生效；角色权限仍由公告审核接口再次校验。
+- `GET /api/notifications?limit=20&offset=0&status=unread` 只返回当前登录账号自己的消息；`status` 支持 `unread|read|all`，兼容旧 `unread=1`。响应行包含 `unread` 和 `replayable`；`replayable` 仅对超级管理员收到的用户行为通知为 true。`GET /api/notifications/unread-count` 返回 `{ok:true,data:{count}}`。管理员、航管、销售均可用，匿名为 401，Agent 凭据为 403。每个收件账号最多保留最近 200 条，列表读取和未读计数会清理超出部分。
+- `POST /api/notifications/read` 接收 `{id}` 或 `{all:true}`，只能修改当前账号的已读状态。`POST /api/notifications/action` 接收 `{id,action}`，当前 action 仅为 `approve` 或 `reject`，且只对本人收到、尚未处理的公告置顶申请生效；角色权限仍由公告审核接口再次校验。请求校验接纳服务端统一注入的 `_actor*`、`_role` 和 `_center_token`，客户端业务字段仍只允许上述 `id/all/action`。
 - 销售公告置顶申请按申请修订号幂等通知所有当前可登录管理员；公告更新会结清旧申请。任一管理员处理后，同一公告的其他管理员申请同步标为已处理，发布者收到结果消息。消息正文不复制公告富文本或图片，只保存标题、摘要、关联公告编号和必要操作版本。
 - 已登记账号提交密码重置申请时，所有当前可登录管理员收到不可直接操作的提醒，仍须进入人员账号库核实身份并设置新密码；重复提交只刷新同一条未结提醒，不叠加未读数。本人改密或管理员完成重置后，相关提醒自动结清并退出未读计数。未知账号不写申请或通知，匿名响应保持一致，消息不保存密码。
+- 用户行为通知回放不调用新的服务端操作接口；超级管理员客户端读取该消息已保存的白名单查询参数，从 `intentional:false` 路径重新执行销售查询。管理员不能获得回放入口，普通消息点击仍只执行已读状态更新。
+- `POST /api/admin/notifications/publish` 仅允许管理员和超级管理员发布主动更新通知。请求为 `{title,summary,audience,tag?,color?}`；`audience` 只允许 `all|sales|operator|admin`，`tag` 最多 24 字，`color` 只允许 `blue|teal|amber|red|violet|slate`，默认蓝色。标题最多 80 字、正文最多 1000 字。
+- 主动通知使用 `kind=admin_update` 写入现有账号消息收件箱，按 `audience` 查询启用账号并复用每人 200 条上限；返回 `{ok:true,data:{batch_id,audience,recipient_count,tag,color}}`。通知不写入用户行为记录，不携带业务跳转；接收人点击后只更新本人已读状态。
+
+## 页面内容版本 HTTP（6.84.0，2026-10-30）
+
+- `GET /api/content-version` 面向所有已登录角色，返回 `{ok:true,data:{counts:{rates,space},latest_message,latest_synced_at,web_version}}`。数据部分只统计已写入 `freight_items` 的正式运价/舱位，待审核数量和最新待审时间不参与黄色提示；`web_version` 返回 `web/` 下 HTML/JS/CSS 的最新联合摘要、时间和文件数。该接口不读取筛选候选、价格、原文或账号资料。
+- 页面每 5 分钟及重新回到前台时检查版本。版本变化后保留当前角色、筛选、页码和登录态，只重新获取当前可见销售数据或当前待审核/价舱视图；输入、弹窗、报价表、行内编辑、展开审核项或公司查价运行中不打断。普通操作停止后等待 30 秒再软更新，顶栏在此期间提示有新数据。
 
 ## 账号头像 HTTP（6.6.0，2026-09-30）
 
@@ -167,20 +327,21 @@
 - `POST /api/account/profile` 沿用现有 `{display_name,preferences}`，偏好可选 `avatar_id`。仅接受白名单编号或 `null`；省略时保留本人原选择，未知编号、类型和额外字段返回 400。修改头像不撤销会话，不改变角色/经验/查询范围，也不能指定他人账号。
 - `GET /assets/avatars/{avatar_id}.png` 只按 60 个新旧精确文件名返回本地 PNG；其他路径返回 404。不返回账号身份信息，页面不访问外部头像域名。
 
-## 账号成长 HTTP（6.18.0，2026-09-30）
+## 账号成长 HTTP（v3，2026-11-09）
 
-- `GET /api/account/growth?limit=10&offset=0`：登录用户只读自己的经验概览、线性等级区间、循环区间、规则和分页流水。`summary` 增加 `level_cost/level_progress/cycle_start/cycle_end/cycle_xp`；`limit` 为 1–50，`offset` 非负。身份只来自会话，Agent 凭证不能读取。
-- `POST /api/account/growth/search`：请求体只能是 `{}`；前端仅在运价或舱位主动查询成功后调用。Asia/Shanghai 当日首次记 `daily_effective_search +18 XP`，返回增加 `awarded_points`。同日 v1 的 `daily_quote_search` 已存在时不重复补领。
-- 航管成功审核时，服务端内部写入 `daily_review_activity +18 XP`；无修改放行按待审编号加 2 XP，修正后放行加 6 XP。管理员批准规则候选写入 `daily_governance_activity +18 XP` 及候选贡献 6 XP；驳回只记当日治理活跃。自动报价身份登记、自动绑定、登录、刷新、打开详情和账号设置均不计经验。
-- v2 每循环 50 级；单级成本按 `12 + floor((level-1)*18/49)` XP 线性增加，整循环 1026 XP。单账号每日最多写入 30 XP。事件以 `(user_id,event_type,subject_key)` 幂等；客户端不能指定经验值、角色或目标用户。
-- v1 流水保持原样，查询时把旧总经验映射到相同循环、等级和本级进度，再叠加 v2 经验；不批量改写历史，不因规则升级降级。等级只表示活跃与贡献，不授予权限。
-- 成功产生经验的业务写响应可选增加 `growth_award`：`{awarded,awarded_points,today_xp,daily_cap,level_up,cycle_up,previous_level,previous_cycle,summary}`。该字段由服务端在业务落库后生成；未获得经验时可省略，客户端不得据业务数量自行补算。`POST /api/account/growth/search` 在既有顶层兼容字段之外也返回同一结构。
+- `GET /api/account/growth?limit=10&offset=0`：登录用户只读自己的经验概览、规则和分页流水；身份只来自会话，Agent 凭证不能读取。`summary` 包含 `level_cost/level_progress/cycle_start/cycle_end/cycle_xp`，流水含 `event_label`。v3 页面使用 Navigator 本地事件投影，中心同步保留在 outbox，避免旧中心规则覆盖新等级。
+- `GET /api/admin/account/growth?user_id=&limit=20&offset=0`：管理员和超级管理员读取指定账号的经验概览与获取记录；销售、航管和 Agent 返回 403。该接口只读，不提供代记、修改或清零经验能力。
+- `POST /api/account/growth/search`：请求体只能是 `{}`；前端仅在运价或舱位主动查询成功后调用。每次有效查询 `6 XP`，Asia/Shanghai 当日最多 3 次。
+- v3 动作：单条放行 `8 XP`；组内一键放行 `成功条数 × 2 XP`；查看运价详情 `1 XP`、每日最多 30 次；报告未查到预期价格 `50 XP`；线上船司查价 `6 XP`；完成新手教程 `30 XP`、每账号一次；编辑报价表 `20 XP`、每日一次。待审核总控一键放行、驳回、登录、刷新、自动身份登记和账号设置不计经验。
+- v3 固定 `80 XP/级`、`12 级/周期`，整周期 960 XP。按近期普通销售查询和查价频率，标准活跃用户约 1.5 天升一级。事件以 `(user_id,event_type,subject_key)` 幂等；客户端只能触发白名单动作，不能指定经验值、角色或目标用户。
+- v1/v2 流水保持原样，查询时把旧经验映射到新周期与等级后再叠加 v3；不批量改写历史，不因规则升级降级。等级只表示活跃与贡献，不授予权限。
+- 成功产生经验的业务写响应可选增加 `growth_award`：`{awarded,awarded_points,today_xp,daily_cap,level_up,cycle_up,previous_level,previous_cycle,summary}`。v3 无普通行为总日限，`daily_cap` 为 `null`；动作自身上限由服务端校验。
 
 ## 公告看板（6.1.0）
 
-- 所有公告接口仅接受已登录admin/operator/sales账号；Agent令牌不授予公告权限。返回统一为`{ok:true,data}`或`{ok:false,error}`；不接受客户端伪造发送人、角色。
+- 6.100.0 起所有公告接口仅接受管理员与超级管理员；销售、航管和Agent令牌均无公告权限。返回统一为`{ok:true,data}`或`{ok:false,error}`；不接受客户端伪造发送人、角色。
 - `GET /api/notices?limit=20&offset=0&group=&tag=&q=&pending=1`：data含rows、total、limit、offset、groups、tags、expiry_supported=true；row增加expires_on（截止日YYYY-MM-DD或null）。前端仅在收到此标志后启用有效期表单，避免旧服务忽略字段。limit上限50；group/tag精确过滤，q匹配标题、正文可见文字、发送人、群分类、标签、时间、有效期和置顶状态。pending=1仅管理员可用。截止日早于服务端北京时间当天的公告不再出现在列表、待审核或标签选项中，数据保留；旧公告默认长期有效。置顶在前，其余按created_at倒序稳定分页。groups来自启用的主数据群聊库，不调用chat_sources.json。
-- `POST /api/notices/save`：title（必填160字以内）、body_html、group_name（启用群或空）、tags（最多8个，每个24字）、pin（布尔）、可选expires_on（截止日YYYY-MM-DD或null表示长期）。发布即生效，截止日含当天至北京时间23:59；过去或无效日期拒绝。新建缺省为长期，编辑缺省保持原截止日；编辑另传id/revision。作者身份来自会话，服务端净化HTML；仅内嵌PNG/JPEG/GIF/WebP图片，每图2MB、每条8图，正文16MB、请求24MB上限。data返回id/revision及变更字段。前端快捷1/3/5/7天均含发布当天。
+- `POST /api/notices/save`：title（必填160字以内）、body_html、group_name（启用群或空）、tags（最多8个，每个24字）、pin（布尔）、可选expires_on（截止日YYYY-MM-DD或null表示长期）。发布即生效，截止日含当天至北京时间23:59；过去或无效日期拒绝。新建缺省为长期，编辑缺省保持原截止日；编辑另传id/revision。作者身份来自会话，服务端净化HTML；富文本白名单支持安全的 `table/thead/tbody/tr/th/td` 表格结构，`td` 可带移动端 `data-label`；仅内嵌PNG/JPEG/GIF/WebP图片，每图2MB、每条8图，正文16MB、请求24MB上限。data返回id/revision及变更字段。前端快捷1/3/5/7天均含发布当天。
 - `POST /api/notices/delete`：id/revision；本人或管理员软删除。`POST /api/notices/pin`：id/revision/action，action为request/unpin/approve/reject。本人可申请/撤回，管理员可管理全部及批准/驳回pending申请。sales申请为pending；admin/operator置顶为approved。销售修改pending/approved公告重新置为pending，清除旧审核记录。
 - 公告状态none/pending/approved/rejected与运价校验结论完全独立；待审核公告正常展示，仅不置顶。修改会增加revision，旧版本写入拒绝，不静默覆盖。
 
@@ -188,6 +349,7 @@
 
 - GET /api/operators不再返回routes/groups/match_mode/groups_list；routes_list改为航管本人条目派生的航线集合，销售/管理员为空列表（界面分别显示“—”/“全部”）。POST /api/operator/save不接受新责任群/航线设置，旧存储值只供快照兼容。
 - 受控查询的旧viewer参数由服务端丢弃。航管可用ownership=mine/all：pending、audit、audit-hints、group-stats、queue-stats默认mine；rates/space及grouped默认all，价舱管理页面显式传选择。mine仅使用当前会话name匹配记录sender；销售和管理员不按ownership缩小范围。普通pol/pod/route/group等用户搜索条件保持。
+- `GET /api/audit-hints?groups=...` 的每个群提示新增 `sender_carriers`（本群）和 `sender_carriers_all`（当前账号可见范围内全群）：按发送人汇总 `{carrier,message_count,entry_count,last_message_time}`，只统计 `awaiting/approved` 的非空船司并用消息 ID 去重。该结果只用于人工辅助，空船司仍由审核员点击应用或手动填写后才保存。
 - POST /api/pending/approve_all及sync接收ownership=mine/all，航管默认mine，非法值拒绝；内部_scope_viewer由服务器生成。它仅限定该次批量操作对象，不构成数据权限。角色校验、销售只读、强删限管理员保持。
 - /api/account/profile不再返回旧责任字段；个人查询偏好可在完整主数据选项中选择，不是访问许可。未匹配发送人的航管“我的条目”返回空，不能用改显示名称来改变归属。
 
@@ -205,7 +367,9 @@
 
 ## 独立报价产品
 
-- 待审提交、编辑、校验和放行接收可选 `航线服务`、`目的码头`，正式查询返回 `service_name`、`destination_terminal`；两项均为原文明示文本，缺失留空。
+- 待审提交、编辑、校验和放行接收可选 `航线服务`、`目的码头`、`柜型细分`，正式查询返回 `service_name`、`destination_terminal`、`container_variant`。新记录直接使用 `container_type=40GP`；`container_variant=40GP` 仅为历史兼容，不再要求新 Agent 写入。
+- 待审与正式查询新增 `运输方式` / `transport_mode`，值为 `DIRECT`、`VIA <港口组合>` 或 `TRANS`；`TRANS` 表示原文明确有中转但没有可确认的中转港。`航线` 仍返回业务航线；两者分别参与去重、版本匹配、筛选和报价表。价格沿用自动匹配已停用，新待审不再产生 `extension` 或 `extension_review`；旧记录字段仅作历史兼容。
+- 引用回复默认是销售与航管之间的私有询盘上下文；当前正文没有新的明确报价时，编排器分类为 `followup` 并停止下游产品生成，不进入 `duplicate_review`。`duplicate_review` 只保留给其他明确重复检测链路，不能用来把引用价格复制成公共待审产品。
 - 两项参与待审精确/窗口去重、正式报价覆盖和柜型折叠；不同服务或码头不能互相撤换。引用更新也不能跨服务或码头选取目标。
 - `/api/rates`、`/api/space` 及折叠查询支持 `service_name`、`destination_terminal` 精确筛选。旧记录两项为空时保留原内容指纹与既有口径。
 
@@ -218,7 +382,10 @@
 - `GET /api/rates`：返回 `record_type='rates'` 的统一记录。
 - `GET /api/stats`：登录账号或采集凭据可读，统计响应包含 `backend` 字段（`sqlite` 或 `postgres`）；匿名守护检查改用 `/api/health/live`。
 - `GET /api/space`：返回 `record_type='space'` 的统一记录。
+- `GET /api/space_offers`：销售端舱位（现舱）视图。按「船司+起运+目的+柜型+柜型细分+船名航次（无船名时用 ETD）+发布人」把重复播报折叠成一行，响应的 `total` 是现舱数、`record_total` 是折叠前的播报行数。每行在原 `freight_items` 字段上增加 `spot_day`（该条消息日期）、`spot_label`（如 `27号现舱`）、`spot_state`（`today`/`expired`）、`available_qty`（余舱数）、`price_state`（`priced`/`ask`）、`reference_price`（同产品唯一本周价时给出参考价，多价歧义时不填）、`reference_ambiguous`、`broadcast_count`。默认只返回播报日期等于今天的现舱，其他舱位状态不受影响；传 `spot_scope=all` 可回看历史现舱。支持 `space_qty_min`、`space_etd_to`、常规港口/船司/柜型筛选与分页。
 - `GET /api/rates_grouped` 与 `GET /api/space_grouped`：按相同标签聚合。
+- `GET /api/space_table`：独立“舱位表（测试）”页签的读取入口，仅管理员和超级管理员可读，返回结构与 `GET /api/space` 相同。销售、航管和无会话请求返回 403/401；运价页内“钉钉群聊舱位”继续使用 `GET /api/space`，不受该限制影响。
+- `GET /api/space_table?view=source&limit=3&offset=0`：按来源群返回舱位。响应包含 `total_groups`、`record_total`、`pagination_unit='groups'` 和 `groups[]`；每群包含 `key/name/region/total/latest/rows`。分页单位是群而不是条目，同一群不会跨页拆分；空来源群归入“未标注来源”，有群名但群聊库无区域归入“未归属”。
 
 ## 系统运行契约
 
@@ -268,10 +435,14 @@
 
 带 `record_type` 时，会重跑目标分类的校验，以同表新版本写入并把旧版本标为已被覆盖；不带该字段时，保持原有的留痕字段修订行为。
 
+Navigator 6.104.5 起 `舱位类型` 合法枚举增加 `停接`。机械校验、前端待审下拉和 `space_type` 别名候选均接受该值；无价停接行仍必须通过目的范围校验。
+
 
 ## 港口多航线归属
 
 `POST /api/master/save` 的 `table=ports` 接收 `row.routes_list: string[]`，以完整集合替换归属；`[]` 明确清空，字段缺省则保留。名称/别名必须命中启用的航线主数据，归一去重。旧 `row.route` 分隔字符串仍兼容；同时给两个字段但归一集合不同则拒绝。成功返回保留旧字段并增加 `{ok:true,data:{key,routes_list}}`，失败为 `{ok:false,error}`。
+
+6.104.2 起 `POST /api/master/save` 和 `POST /api/master/delete` 成功后增加 `pending_revalidation:{scanned,changed,fixed,still_failed,errors}`。服务端会重算受该主数据表影响的 `awaiting` 待审核行，只刷新校验快照，不修改 payload、不写 `edit_log`、不放行。前端保存或删除主数据后同步重载已加载的待审核列表。
 
 `GET /api/master` 的紧凑港口增加 `rs: string[]`，保留 `r` 兼容镜像；`full=1` 的 `raw.ports` 增加 `routes_list`。成员筛选只影响港口主数据界面，报价查询的 `route` 语义不变。
 
@@ -279,7 +450,7 @@
 
 ## 销售高级查询参数
 
-既有四个销售读取接口支持 `ctype=20GP,40HQ/HC,40NOR,45HQ/HC`（四档任意多选，内部 OR，兼容45HQ/45HC），`route` 与 `group` 为规范名精确匹配。
+既有四个销售读取接口支持 `ctype=20GP,40HQ/HC,40GP,40NOR,45HQ/HC`（五档任意多选，内部 OR，兼容45HQ/45HC），`route` 与 `group` 为规范名精确匹配。
 新增 `valid_since=YYYY-MM-DD`：保留有效期与所选日期及之后相交的记录，即 `valid_to >= 所选日期`；无结束边界视为不设限。旧 `valid` 仍为有效期覆盖单日，保持调用兼容。销售查询与导出使用相同筛选参数。
 
 可选 `q=<关键词>` 默认匹配起运港、目的港、船司、航线、航线服务、船名航次、有效期原文、消息原文和备注，不再使用 `search_original` 参数。匹配大小写不敏感并折叠拉丁重音，例如 `Asuncion` 与 `Asunción` 等价。
@@ -296,7 +467,7 @@
 
 ## 航管统一 ID 查询
 
-`GET /api/pending`（含 grouped 视图）、`GET /api/rates`、`GET /api/space` 增加 `id_query`：同一个输入按“条目 entry_id 或来源消息 ID”匹配，保留现有筛选与分页。服务端去掉显示前缀 `组:` / `消息:` / `条目:`（支持全角冒号）、DWS `msg//` 和末尾 `=` 补位符后精确比对；不作包含匹配，不改写存储 ID 或校验结果。既有 `entry_id` / `message_id` 参数保留，其中 `message_id` 同样支持消息 ID 规范化。
+`GET /api/pending`（含 grouped 视图）、`GET /api/rates`、`GET /api/space` 增加 `id_query`：同一个输入按“条目 entry_id 或来源消息 ID”匹配，保留现有筛选与分页。服务端去掉显示前缀 `组:` / `消息:` / `条目:`（支持全角冒号）、DWS `msg//` 和末尾 `=` 补位符后精确比对 ID；不改写存储 ID 或校验结果。待审核接口额外把同一输入按来源群名和发送人/航管名称做不区分大小写的包含匹配，并转义 LIKE 通配符；来源群视图命中任一成员时返回完整消息组。既有 `entry_id` / `message_id` 参数保留，其中 `message_id` 同样支持消息 ID 规范化。
 
 ## 待审核同源视图
 
@@ -379,7 +550,7 @@ POST拒绝跨站控制，报告不接收原始正文、完整命令或工具输�
 
 ### 4.2.0 Agent待审修复补充
 
-既有 `/api/agent/pending/repair` 请求新增可选 `kind: rates|space`；fields补充船名航次、舱位类型与AI判断。响应仍 `{ok,data?,error?}`。签名并发检查、证据、仅未审核Agent行和禁止改来源/审核结果的边界保留，分类变动追加kind审计。
+既有 `/api/agent/pending/repair` 请求新增可选 `kind: rates|space`；fields补充船名航次、舱位类型、箱量、箱型箱量与AI判断。响应仍 `{ok,data?,error?}`。签名并发检查、证据、仅未审核Agent行和禁止改来源/审核结果的边界保留，分类和箱量变动逐字段追加审计。
 
 - `POST /api/agent/pending/suppress`：航管身份过滤专用清理入口，传 `{ids:number[],kind,identity_audit,note}`。仅接受 `origin=agent` 且 `review_status=awaiting` 的条目，`note` 必须以 `publisher-filter:` 开头；只移入驳回日志，不放行、不删除原始证据。
 
@@ -416,6 +587,8 @@ POST拒绝跨站控制，报告不接收原始正文、完整命令或工具输�
 
 `GET /api/account/growth` 的 `summary` 使用循环等级：每 `10 XP` 升一级，每个循环 `50` 级。`level` 是当前循环等级，`cycle` 是从 1 开始的循环编号；`level_start` 和 `next_threshold` 始终给出当前等级区间，总经验与事件历史不重置，因此不再存在最高等级。
 
+页面徽章和 `Lv.N` 直接展示接口的周期内 `level`，范围为 1–12；`cycle` 只作为独立周期编号展示，例如第 135 周期显示为 `Lv.2 · 第 CXXXV 周期（135 周期）`。不得再用 `(cycle - 1) * 12 + level` 生成累计总等级冒充当前等级。
+
 - `GET /api/account/profile`：Cookie 登录必需，返回 `{ok,data}`；data 含本人 `name,user_id,display_name,role,created_at,password_changed_at,routes,groups,match_mode,preferences,options,unavailable,current_ip,login_at,expires_at`，无密码摘要、他人资料或 Cookie。当前 IP 是服务器连接对端；expires_at 为 Unix 秒。
 - `POST /api/account/profile`：同源、Cookie 登录，body 仅 `{display_name,preferences:{routes:[],groups:[],ctypes:[],start_tab:"rates"|"space"}}`。显示名称1–64字符，三项数组各最多50项、须来自可选池，ctypes 固定20GP/40HQ/HC/40NOR/45HQ/HC；未知字段（name/role/user_id/授权范围等）拒绝。只更新会话本人，不撤销会话。
 - 错误按 `{ok:false,error,code?}`，未登录401、跨源403、无效设置400。销售仍无权读取 `/api/operators` 或报价发布人列表。
@@ -427,9 +600,19 @@ POST拒绝跨站控制，报告不接收原始正文、完整命令或工具输�
 - 本人偏好仍由 `GET/POST /api/account/profile` 保存；`start_tab` 可为 `rates`、`space`、`dyn`、`group`。航线和来源群仅是默认浏览的显示偏好，不改变查询权限。
 
 - 默认浏览请求对 `GET /api/rates`、`/api/space`、`/api/rates_grouped`、`/api/space_grouped` 可传 `display_mode=preferred`，附带 `display_routes` 与 `display_groups` 的 JSON 名称数组（各最多 50 项）；只有该模式生效。主动查询不带展示参数，只按用户填写的筛选条件查询；清除查询回到默认浏览。服务端继续独立叠加会话授权范围。旧 `default_routes/default_groups` 参数保留给旧客户端兼容，新页面不发送。
-- `GET /api/sales/groups` 按同一展示参数和销售筛选对运价、舱位完整结果做来源群汇总，响应 `{ok:true,data:{rows:[{name,rates,space,latest}]}}`；仅销售视图授权可访问，服务器绑定查询人。
-- `POST /api/sales/groups/visit`：同源 Cookie 登录、销售视图权限必需；body 为 `{name:string}`，账号编号只从服务端会话读取，采集凭据不能调用。仅允许点击当前账号可见、确有报价或舱位记录的来源群；返回 `{ok:true,data:{click_count:number}}`。运价/舱位入口点击均为该群累加一次，页面自动加载不计数。`GET /api/sales/groups` 对登录账号按累计点击次数降序排列，同次数沿用最近消息时间与群名顺序，并返回 `data.order="personal_clicks"`；旧服务没有该标记时页面不发送点击写入。筛选及授权范围不变，响应不暴露其他账号的点击数据。旧快照缺少计数表时按零次处理。
+- `GET /api/sales/groups` 对运价、舱位正式表按同一展示参数和销售筛选汇总“有效期截止日 >= 今天”的当前及未来条目，响应 `{ok:true,data:{rows:[{name,region,rates,space,latest}],history:[{name,region,rates,space,latest,click_count,last_clicked_at}],order:"personal_clicks"|"latest"}}`。`region` 只取 `chat_groups.region` 的人工维护值；空值及未登记群统一返回 `未归属`，不从群名推断。`history` 是同账号最近访问且当前仍有可见条目的来源群，最多 8 条，按 `last_clicked_at` 倒序，供页面顶部“历史选择”使用。接口保留服务器绑定的账号授权范围和操作员本人范围；仅销售视图授权可访问。
+- `POST /api/sales/groups/visit`：同源 Cookie 登录、销售视图权限必需；body 为 `{name:string}`，账号编号只从服务端会话读取，采集凭据不能调用。仅允许点击当前账号可见、确有报价或舱位记录的来源群；返回 `{ok:true,data:{click_count:number}}`。来源群页的“进入筛选”点击累加一次并记录最近访问时间，页面自动加载不计数。`GET /api/sales/groups` 对登录账号先按累计点击次数排列可见群，再返回最近访问历史；未登录内部调用保持最新消息顺序。旧服务没有历史或 `order` 标记时页面按空历史和最新消息顺序兼容。筛选及授权范围不变，响应不暴露其他账号的访问记录。旧快照缺少访问表时按零次处理。
+- `POST /api/sales/groups/history/clear`：同源 Cookie 登录、销售视图权限必需；body 为 `{}`，账号编号只从服务端会话读取，采集凭据不能调用。删除当前账号全部 `sales_group_visits` 最近访问记录并返回 `{ok:true,data:{cleared:number}}`，其他账号记录不受影响；页面随后重新读取来源群，历史选择为空且不再显示清除按钮。
 - `GET /api/notices` 在默认浏览时可传 `display_mode=preferred&display_groups=<JSON数组>`，返回所选来源群及 `group_name=''` 的全体公告；航线偏好不推断公告归属。主动选择群/标签或搜索时省略展示参数，故可查偏好范围外消息。分页总数按本次模式计算。
+
+## 群聊库默认起运港（6.62.0）
+
+- `GET /api/master` 和 `GET /api/options` 已提供的港口、港群主数据继续作为唯一候选源。管理员群聊库的 `default_pol` 不再使用独立下拉数据，而是与销售查询的 `data-ac="pol"` 共用输入、相关度匹配、输入候选和选择行为。
+- `POST /api/chat-group/save` 请求结构不变，`default_pol` 仍为可选字符串；前端保存前按销售查询同一套港口/港群索引做硬归一，别名替换为标准名，未知值拒绝保存。
+
+## 群范围查询保持（6.62.1）
+
+- 销售查询接口参数不变。页面从来源群进入后，点击“查询”会继续提交当前 `group` 和其他已填写条件，不再自动改变 `groupScope`；“清除查询”只重置普通筛选并保留当前来源群 `group/groupScope/groupJumpName`，继续返回该群结果。只有点击来源群范围条的 `×`、或从另一个来源群进入时，才清除/替换群范围。
 
 ## 账号航线分区（4.5.0，兼容追加）
 
@@ -441,7 +624,9 @@ POST拒绝跨站控制，报告不接收原始正文、完整命令或工具输�
 
 `GET /api/rates_grouped` 和 `/api/space_grouped` 接收可选 `sort=etd|validity|synced_at|price_20gp|price_40hq|price_40nor|price_45hq`、`direction=asc|desc`（默认asc）。`GET /api/rates` 和 `/api/space` 同时支持 `sort=price`；柜型字段在扁平接口按对应柜型价格排序，其他柜型归入缺失值末尾，便于兼容 CSV 分页请求。字段/方向不在白名单时返回 `{ok:false,error}`，不拼接用户原始 SQL。既有 `{ok,total,limit,offset,rows|groups}` 返回不变，既有权限和筛选不变。
 
-有效期先比较 valid_from，再比较 valid_to；日期按完整 ISO 日期，柜型价格按数值，入库按 synced_at。每个排序维度缺失值在升/降序下均最后，相同值保留稳定顺序。合并接口整组排序后分页，历史保留组内顺序；移除原10000条静默截断，确保筛选结果完整。未传sort的老客户端保留原排序；销售前端默认显式传 synced_at/desc。无法解析的合并船期作为未知日期放最后。
+运价与舱位销售查询只返回 `valid_from`、`valid_to` 都非空且起止完整的记录。未传 `valid` 或 `valid_since` 时按 Asia/Shanghai 当天执行 `valid_to >= 当天`，过期记录与半截有效期直接不可见；`valid=YYYY-MM-DD` 要求窗口覆盖该日，`valid_since=YYYY-MM-DD` 要求完整窗口且有效期末日不早于该日。历史异常记录必须撤回对应原待审记录修正，不能靠空边界永久有效。
+
+6.100.1 起消息时间 `message_time DESC` 是运价和舱位的固定第一排序，任何 `sort/direction` 都只能在消息时间相同的条目之间比较；价格升序不能让更早消息排到更晚消息前面。有效期先比较 valid_from，再比较 valid_to；日期按完整 ISO 日期，柜型价格按数值，入库按 synced_at。每个次要排序维度缺失值在升/降序下均最后，相同值保留稳定顺序。合并接口整组排序后分页，历史保留组内顺序；销售前端未选排序时不显式传 sort，直接使用消息时间最新优先。无法解析的合并船期作为未知日期放最后。
 
 
 ## 管理员终端 HTTP（6.2.0）
@@ -477,7 +662,7 @@ POST `/api/admin/accounts`仅接收name/display_name/role，建未开通账号�
 
 - 登录的销售、航管、管理员可 `GET /api/item-feedback?entry_id=frt_...`，返回 `{ok:true,data:{item:{entry_id,record_type,...可反馈字段},feedback:[...]}}`。原文、图片、系统身份和时间字段不在可反馈字段内。
 - `feedback[]` 及销售查询附带的反馈增加 `author_avatar_id`：只从反馈作者当前账号的头像白名单派生，未选、账号已不存在或编号无效时为 `null`；保留提交时的 `author_name`，不返回账号偏好原文。
-- `POST /api/item-feedback` 接收 `{entry_id,changes:{字段:建议值},expected:{字段:所见原值},note}`，身份从会话取得；按字段存独立修订记录，不修改 `freight_items`。理由必填；同一条目同字段只允许一个有效修订，过时原值拒绝提交。返回 `{ok:true,data:{submission_id,entry_id,fields}}`。
+- `POST /api/item-feedback` 接收 `{entry_id,changes:{字段:建议值},expected:{字段:所见原值},note?}`，身份从会话取得；按字段存独立修订记录，不修改 `freight_items`。销售直接修改订正时无需填写理由，缺省保存为固定说明；同一条目同字段只允许一个有效修订，过时原值拒绝提交。提交成功后向管理员写入 `item_feedback` 消息中心通知，但通知失败不回滚已保存反馈。返回 `{ok:true,data:{submission_id,entry_id,fields,notified}}`。前端同时记录开始修改和确定保存两条用户行为事件。
 - `POST /api/item-feedback/dismiss` 接收 `{submission_id,action:"withdraw"|"reject"}`。提交人可撤下自己提交的反馈；航管及管理员可撤下或驳回。记录只改状态，保留作者、时间及原建议；未经登录、采集令牌单独调用均无权使用。
 - 销售扁平查询的每行附 `feedback:[]`，运价折叠查询的每版报价附 `feedback_by_entry:{entry_id:[...]}`，两接口都返回 `feedback_supported:true` 供旧进程兼容门禁。`old_value` 与当前正式字段不符时反馈带 `stale:true`，主行不覆盖新正式值；新建议提交时旧反馈转为 `stale`。这些显示字段不改变查询、排序、审核结论或正式价格。
 
@@ -530,7 +715,7 @@ POST `/api/admin/accounts`仅接收name/display_name/role，建未开通账号�
 - `POST /api/activity/page-open`：所有已登录账号可调用，body 为 `{page,client_event_id}`。`client_event_id` 在一次页面生命周期内稳定并唯一；账号、角色、IP 和服务端时间忽略客户端输入并从会话/连接取得。返回 `{ok:true,data:{recorded,event_id}}`，重复编号返回 `recorded:false`。
 - `GET /api/admin/activity/summary?days=30&hide_admin=0`：仅管理员，`days` 为 1 至 90。返回 `{ok:true,data:{days,since,through,dau,wau,mau,search_users,events,page_opens,searches,zero_result_searches,daily,top}}`；`daily` 每日项含 `active_users/events/page_opens/searches/zero_result_searches`。
 - `GET /api/admin/activity/events?days=30&event_type=&user_id=&hide_admin=0&limit=50&offset=0`：仅管理员，返回 `{ok:true,data:{rows,total,days,event_type,user_id,hide_admin,limit,offset}}`。每行含事件编号、账号、显示名、角色、类型、白名单属性、结果数、IP 和时间。
-- `GET /api/admin/activity/timeline?days=30&category=&user_id=&q=&display_mode=timeline&hide_admin=0&limit=20&offset=0`：仅管理员，只读合并行为事件和账号事件。`category` 为空或为 `access/query/security/management`；`q` 匹配用户、操作人与事件内容；`display_mode` 支持 `timeline`（按时间明细）和 `account`（按账号聚合，返回 `user_id/display_name/role/event_count/latest_at`）。聚合在服务端基于全部匹配记录计算，不受明细分页影响。返回统一的 `{ok:true,data:{rows,total,days,category,user_id,q,display_mode,hide_admin,limit,offset}}`。
+- `GET /api/admin/activity/timeline?days=30&category=&user_id=&q=&display_mode=timeline&hide_admin=0&limit=20&offset=0`：仅管理员，只读合并行为事件、报价使用、点击/字段修改和账号事件。`category` 为空或为 `access/query/quote/interaction/security/management`；`q` 匹配用户、操作人与事件内容；`display_mode` 支持 `timeline`（按时间明细）和 `account`（按账号聚合，返回 `user_id/display_name/role/event_count/latest_at`）。聚合在服务端基于全部匹配记录计算，不受明细分页影响。返回统一的 `{ok:true,data:{rows,total,days,category,user_id,q,display_mode,hide_admin,limit,offset}}`。
 - 上述三个只读接口的 `hide_admin` 可选，默认 `0`（显示全部），`1` 时在计数、汇总和分页前隐藏当前或事件时标为管理员的账号，以及当前管理员账号作为操作人的事件；不删除审计记录。管理员账号已被删除、且历史事件未保存其角色时，无法仅凭现有字段追溯其管理员身份。
 - 销售端主动查询在既有 `/api/rates`、`/api/space`、`/api/rates_grouped`、`/api/space_grouped` 请求中附 `activity=intentional`。该参数只触发旁路行为记账，不改变筛选、排序、分页或返回结构；统计写入失败不改变主请求结果。
 
@@ -547,6 +732,15 @@ POST `/api/admin/accounts`仅接收name/display_name/role，建未开通账号�
 - `POST /api/activity/quote-usage`：所有已登录账号可调用，服务端从会话和连接绑定用户、角色、IP及时间。body 严格限定为 `{action,quote_kind,item_count,field_type}`；报价表类别为 `rates/space/both`，操作为打开、选入/移出条目、手工增删行、清空、恢复格式、复制、编辑字段或调整字段，条目数为0–500，字段类别为价格/港口/日期/航线/航程/船司/船名/柜型/备注/自定义/格式/其他。任何多余字段均拒绝。
 - 行为记录进入管理员“运行监控 → 用户行为”的“报价表”分类，并参与活跃账号与事件总数；不计入业务查询数。字段编辑按短暂停顿合并上报，仅记录字段类别与数量，不记录价格、港口/船司值、备注内容、单元格值、行/条目编号或报价正文。上报故障不影响本地报价编辑。
 - SQLite 与 PostgreSQL 初始化 `quote_usage_events` 及索引；新快照包含该表，旧快照缺少时按空历史兼容。该记录只覆盖功能上线后的操作，不回填历史报价草稿行为。
+
+## 页面、点击与字段行为明细 HTTP（6.60.36，6.85.0 扩展，2026-11-02 页面视图扩展）
+
+- `POST /api/activity/interactions`：所有已登录账号可调用，单批最多 100 个事件。客户端约 5 秒合并上报，页面隐藏时补发；账号、角色、IP 和时间只从服务端会话/连接取得。
+- 页面视图记录 `page_view`，组件为 `page`，`component_label/target` 保存销售、航管、主数据、账号管理、运行监控等内部页面名称。页面切换复用 5 秒批量队列，同一账号、角色和页面在 5 分钟内去重；不新增即时请求或独立心跳。`page_open` 继续表示一次已登录网页实例的打开。
+- 点击事件记录 `ui_click`、页面、组件类型、组件名称、操作标识和目标标识；字段事件记录 `field_change`、字段名称、修改前值和修改后值，可选附带表格类型、报价行/列编号和值类型。报价表编辑另带编辑瞬间的可读行快照：`quote_row_label`、`quote_pol`、`quote_pod`、`quote_carrier`、`quote_container`，并带 `quote_source`、`quote_item_id`、`quote_item_ids`、`quote_selection_key`，用于把内部行编号还原为来源条目和港口/船司/柜型对象；这些字段只接受字符串，单字段最多 1000 字符。
+- 缺价铃铛使用 `component=sales_missing_rate`、`action=report_missing_rate`，附带 `query_id`、`pol`、`pod`、`carrier`、`route`、`ctype`、`group`、`global_query` 查询快照。服务端仅在事件首次写入时生成一条 `user_activity` 管理员消息，标题为“用户报告未查到预期价格”；同 `client_event_id` 重试不重复通知。通知 payload 使用可由管理员复刻的 `sales_search` 参数，并带 `missing_rate_report:true` 标记。
+- 报价条目选入/移出使用 `ui_click` 明细，`component=quote_item_picker`，`action=select/deselect`；`target` 与 `quote_item_id` 保存实际来源条目 ID，公司内询优先使用 `product_id`，本地运价优先使用记录 `id`、缺失时回退 `content_key`，线上来源没有上游 ID 时留空且以 `quote_selection_key` 保留本次选择键。一个报价行合并多个来源条目时，`quote_item_ids` 保存去重后的逗号分隔 ID。单行移除和整表清空也按行写入这类明细，不能只留行数。
+- 密码、Token、密钥、Cookie、验证码等敏感字段不采集修改值，客户端与后端都会排除；不采集页面正文、聊天内容或认证凭据。事件写入独立 `user_interaction_events`，`page_view` 归入“访问”分类，点击和字段修改归入“互动”分类，统一按账号和关键词检索。
 
 
 Agent监控台8796新增GET /orchestrator（同源只读看板）、GET /api/orchestrator/runs（{ok:true,data:[轮次详情]}，读取失败为{ok:false,error}及500）、GET /api/orchestrator/health（{ok:true,data:{available,production_cutover:false}}）。编排器视图无POST控制；不替代原/api/runs、/api/control。

@@ -174,7 +174,7 @@ def _message_display(run):
     return _child_summary(child, run.get("created"))
 
 
-def run_summary(run):
+def run_summary(run, slim=False):
     source = run.get("source") or {}
     group = source.get("group") or {}
     tasks = run.get("tasks") or []
@@ -183,6 +183,8 @@ def run_summary(run):
     title = group.get("name") or run.get("lane") or run.get("id")
     if run.get("mode") == "production-message":
         title = _message_preview(source.get("text")) or source.get("message_id") or title
+    elif run.get("mode") == "history-batch":
+        title += " · 历史回补"
     events = run.get("events") or []
     pull_task = next((task for task in tasks if task.get("stage") == "pull"), None)
     pull_events = [event.get("at") for event in events if event.get("stage") == "pull" and event.get("at")]
@@ -219,8 +221,8 @@ def run_summary(run):
         display_status = "REVIEWED"
     elif review_needed and not working:
         display_status = "NEEDS_REVIEW" if any(child.get("failed") or child.get("needs_review") for child in children) else "PARTIAL_REVIEW"
-    return {
-        "id": run.get("id"), "kind": "group" if run.get("mode") == "production-batch" else "message",
+    result = {
+        "id": run.get("id"), "kind": "group" if run.get("mode") in ("production-batch", "history-batch") else "message",
         "title": title, "lane": run.get("lane"), "mode": run.get("mode"), "status": run.get("status"),
         "display_status": display_status,
         "created": run.get("created"), "message_id": source.get("message_id", ""),
@@ -234,6 +236,23 @@ def run_summary(run):
         "work_stage": work_stage, "work_label": work_label,
         "last_event_at": max((e.get("at") or 0 for e in events), default=run.get("created")),
     }
+    if slim:
+        # 根列表只需要树要用的字段；完整原文/错误串留给 /api/trace/run 单轮详情
+        result["source"] = {
+            "message_id": source.get("message_id", ""),
+            "message_time": source.get("message_time", ""),
+            "sender": source.get("sender", ""),
+            "group": {"name": group.get("name", ""), "slug": group.get("slug", "")},
+        }
+        child_fields = ("id", "lane", "title", "status", "display_status", "display_label", "message_id",
+                        "message_time", "pull_time", "created", "failed", "needs_review", "partial_review",
+                        "working", "complete", "ingested", "current_stage", "current_stage_label")
+        result["children"] = [
+            {key: child.get(key) for key in child_fields if key in child}
+            for child in result["children"]
+        ]
+        result.pop("review", None)
+    return result
 
 
 def trace_detail(run):
@@ -266,7 +285,8 @@ def trace_detail(run):
         "target": pull_result.get("after") or watermark_result.get("after") or "",
         "current": (watermark_result.get("after") or pull_result.get("after") or "") if watermark_ok else "",
         "pulled_at": pull_time,
-        "message_count": len(messages),
+        "message_count": int(pull_result.get("returned_count") or len(messages)),
+        "selected_message_count": int(pull_result.get("selected_count") or len(messages)),
         "message_from": message_times[0] if message_times else "",
         "message_to": message_times[-1] if message_times else "",
         "status": watermark_status,
@@ -278,11 +298,11 @@ def trace_detail(run):
     return result
 
 
-def trace_index(runs):
+def trace_index(runs, slim=False):
     grouped = {}
     for run in runs:
         lane = run.get("lane")
-        grouped.setdefault(lane, []).append(run_summary(run))
+        grouped.setdefault(lane, []).append(run_summary(run, slim=slim))
     result = []
     for items in grouped.values():
         priority = {"FAILED": 0, "BLOCKED": 0, "NEEDS_REVIEW": 0, "PARTIAL_REVIEW_COMPLETE": 1, "HELD": 1,
@@ -291,7 +311,12 @@ def trace_index(runs):
         current = min(items, key=lambda candidate: priority.get(candidate["status"], 7))
         reviews = [candidate for candidate in items if candidate["review_needed"]] if not current["review_needed"] else []
         current["history_count"] = len(items)
-        current["review_root"] = max(reviews, key=lambda candidate: candidate.get("created") or 0) if reviews else None
+        review_root = max(reviews, key=lambda candidate: candidate.get("created") or 0) if reviews else None
+        if slim and review_root:
+            review_root = {key: review_root.get(key) for key in
+                           ("id", "kind", "lane", "mode", "title", "status", "display_status",
+                            "pull_time", "reviewed", "review_needed")}
+        current["review_root"] = review_root
         current["selection_role"] = "current"
         result.append(current)
     return result

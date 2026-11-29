@@ -7,6 +7,7 @@ from core.company_rates_contracts import (
     COMPANY_MAPPING_ROUTE, COMPANY_MAPPING_SAVE_ROUTE, COMPANY_MAPPING_PROBE_ROUTE,
 )
 from core.contracts import ADMIN_ROLES, ok
+from services.user_activity import normalize_search_query_id
 
 
 def build_company_rate_routes(runtime):
@@ -19,7 +20,8 @@ def build_company_rate_routes(runtime):
         if not user_id:
             raise PermissionError("请先登录")
         query = {key: value for key, value in body.items() if not key.startswith("_")}
-        return ok(runtime.create(user_id, kind, query))
+        query_id = normalize_search_query_id(query.pop("query_id", ""))
+        return ok(runtime.create(user_id, kind, query, activity_query_id=query_id))
 
     def read(query):
         task_id = str(query.get("id") or "").strip()

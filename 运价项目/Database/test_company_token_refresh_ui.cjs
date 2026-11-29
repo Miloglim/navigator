@@ -7,17 +7,20 @@ assert(source.includes('id="company-refresh-toggle" type="checkbox"'));
 assert(source.includes('id="company-refresh-check"'));
 assert(!source.includes('id="company-refresh-disable"'));
 const start = source.indexOf('const COMPANY_TOKEN_LIFETIME_MS=');
-const end = source.indexOf("setInterval(() => { if ($('company-token-refresh-status')", start);
+const end = source.indexOf("setInterval(() => { if (companyTokenStatusVisible()", start);
 assert(start >= 0 && end > start);
+assert(source.includes('const COMPANY_TOKEN_STATUS_POLL_INTERVAL_MS=30000'));
+assert(source.includes('companyTokenLastStatusAt=Date.now();'));
 
 let enabled = true;
 let canResume = false;
+let manageAllowed = true;
 let openedUrl = '';
 let authenticatedCheck = false;
 const calls = [];
 const elements = new Map();
 function element(id) {
-  if (!elements.has(id)) elements.set(id, {checked:false, disabled:false, hidden:false, textContent:''});
+  if (!elements.has(id)) elements.set(id, {checked:false, disabled:false, hidden:false, textContent:'',isConnected:true,offsetParent:{},closest:()=>null});
   return elements.get(id);
 }
 const context = {
@@ -29,7 +32,7 @@ const context = {
   setInterval() {},
   window: { open: () => ({ opener: {}, close() {}, location: { replace: url => { openedUrl = url; } } }) },
   fetch: async () => ({ok:true, json:async () => ({ok:true, data:{
-    auto_refresh:enabled, can_resume:canResume, configured:true, expires_at:new Date(Date.now()+86400000).toISOString(),
+    auto_refresh:enabled, can_resume:canResume, configured:true, manage_allowed:manageAllowed, local_manage:false, expires_at:new Date(Date.now()+86400000).toISOString(),
     last_success_at:new Date().toISOString(), connection_state:'idle', last_error:null,
   }})}),
   postJSON: async (path) => {
@@ -49,6 +52,7 @@ vm.runInContext(source.slice(start, end), context);
   assert.equal(element('company-refresh-toggle').checked, true);
   assert.equal(element('company-refresh-now').disabled, false);
   assert.equal(element('company-refresh-connect').hidden, false);
+  assert.match(element('company-token-refresh-status').textContent, /负责人远程管理/);
 
   element('company-refresh-toggle').checked = false;
   await context.toggleCompanyTokenAutoRefresh(element('company-refresh-toggle'));
@@ -75,5 +79,12 @@ vm.runInContext(source.slice(start, end), context);
   openedUrl = '';
   await context.checkCompanyKnowledgeLogin();
   assert.equal(openedUrl, '');
+  enabled = true;
+  manageAllowed = false;
+  await context.loadCompanyTokenRefreshStatus();
+  assert.equal(element('company-refresh-toggle').checked, true);
+  assert.equal(element('company-refresh-toggle').disabled, true);
+  assert.equal(element('company-refresh-now').disabled, true);
+  assert.match(element('company-token-refresh-status').textContent, /当前只读/);
   console.log('company token refresh UI: ok');
 })().catch(error => { console.error(error); process.exitCode = 1; });

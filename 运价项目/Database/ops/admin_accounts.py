@@ -143,6 +143,16 @@ def records(conn, query):
     return ok({'rows':rows,'total':total,'source':source,'limit':limit,'offset':offset})
 
 
+def growth(conn, query):
+    from ops import account_growth
+    user_id = str(query.get('user_id') or '').strip()
+    _account(conn, user_id)
+    return account_growth.read_user(conn, user_id, {
+        'limit': query.get('limit') or 20,
+        'offset': query.get('offset') or 0,
+    })
+
+
 def save_section(conn, body, stamp):
     if set(body)-({'user_id','section','fields','expected_signature'} | ADMIN_SERVER_FIELDS):
         raise ValueError('资料请求包含非当前区块字段')

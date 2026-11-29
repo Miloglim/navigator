@@ -61,19 +61,19 @@ def verify_pending_delete(test, connection):
 
 def verify_pending_delete_ids_atomic(test, connection):
     ids = []
-    for entry, state in (('group-a', 'awaiting'), ('group-b', 'rejected')):
+    for entry, kind, state in (('group-a', 'rates', 'awaiting'), ('group-b', 'space', 'rejected')):
         cur = connection.execute(
             'INSERT INTO pending_records(entry_id,kind,payload,check_status,review_status,created_at) VALUES(?,?,?,?,?,?)',
-            (entry, 'rates', json.dumps({'消息ID': 'group-delete'}), 'passed', state, '2026-09-28'))
+            (entry, kind, json.dumps({'消息ID': 'group-delete'}), 'passed', state, '2026-09-28'))
         ids.append(cur.lastrowid)
     approved = connection.execute(
         'INSERT INTO pending_records(entry_id,kind,payload,check_status,review_status,created_at) VALUES(?,?,?,?,?,?)',
         ('group-c', 'rates', '{}', 'passed', 'approved', '2026-09-28')).lastrowid
     connection.commit()
-    result = manualdb.delete_pending_ids(connection, ids, kind='rates')
+    result = manualdb.delete_pending_ids(connection, ids)
     test.assertEqual(result, {'ok': True, 'deleted': 2, 'ids': ids})
     test.assertEqual(connection.execute('SELECT COUNT(*) FROM pending_records WHERE id IN (?,?)', ids).fetchone()[0], 0)
-    blocked = manualdb.delete_pending_ids(connection, [approved, ids[0]], kind='rates')
+    blocked = manualdb.delete_pending_ids(connection, [approved, ids[0]])
     test.assertFalse(blocked['ok'])
     test.assertEqual(connection.execute('SELECT COUNT(*) FROM pending_records WHERE id=?', (approved,)).fetchone()[0], 1)
 

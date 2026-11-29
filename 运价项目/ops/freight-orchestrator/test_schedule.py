@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -172,6 +173,39 @@ class ScheduleTests(unittest.TestCase):
                 if thread.is_alive():
                     (root / "worker-stop.request").write_text("{}", encoding="utf-8")
                     thread.join(3)
+
+    def test_worker_supervisor_restores_dead_slot_and_scales_up(self):
+        class FakeProduction:
+            def enqueue(self, shard, trigger):
+                return []
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            schedule = root / "schedule.json"
+            schedule.write_text(json.dumps({**CONFIG, "enabled": False}), encoding="utf-8")
+            store = Store(root / "control.sqlite3")
+            engine = EngineService(root, store, FakeProduction(), schedule, "test-model", concurrency=1)
+            calls = []
+
+            def exiting_work(store_, adapter, stop, **kwargs):
+                calls.append(kwargs.get("owner"))
+
+            with mock.patch("freight_flow.transport.engine.work", exiting_work):
+                engine.started_at = time.time()
+                engine._start_worker(1)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and engine._worker_slots[1].is_alive():
+                    time.sleep(0.02)
+                self.assertFalse(engine._worker_slots[1].is_alive())
+                engine._ensure_workers()
+                self.assertGreaterEqual(engine.worker_restarts, 1)
+                self.assertGreater(engine.last_worker_restart_at, 0)
+                self.assertEqual(engine.last_worker_exit_reason, "")
+                self.assertEqual(engine.set_concurrency(3), 3)
+                self.assertEqual(store.claim_limit, 3)
+                self.assertEqual(sorted(engine._worker_slots), [1, 2, 3])
+                self.assertEqual([item.name for item in engine.workers],
+                                 ["engine-worker-1", "engine-worker-2", "engine-worker-3"])
 
     def test_engine_agent_model_updates_without_restart(self):
         with tempfile.TemporaryDirectory() as folder:

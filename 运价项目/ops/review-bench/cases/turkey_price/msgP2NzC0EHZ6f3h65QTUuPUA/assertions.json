@@ -1,0 +1,9 @@
+{
+ "_source": "AGENTS.md#价格解析陷阱（2026-11-27 source_row 整体错行）",
+ "_confirmed": "用户确认：同一价格/船名/ETD 命中多个港口时不得替模型选一个，Izmit 不能被邻行改写成 Istanbul",
+ "assertions": [
+  {"id": "A1", "desc": "Izmit 必须保留", "where": {"目的港": "Izmit"}, "count": {"min": 1}},
+  {"id": "A2", "desc": "Izmit 5800 档存在", "where": {"目的港": "Izmit", "海运费USD": 5800}, "count": {"min": 1}},
+  {"id": "A3", "desc": "不得出现空目的港产品", "where": {"目的港": ""}, "kind": "absent"}
+ ]
+}

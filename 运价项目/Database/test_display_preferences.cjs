@@ -16,17 +16,17 @@ const el = id => {
   return elements.get(id);
 };
 const calls = [];
-const S = {sales:{tab:'rates',sorts:{rates:null,space:null},polTags:[],podTags:[],carrier:'',queried:false,page:1},
+const S = {sales:{tab:'rates',sorts:{rates:null,space:null},polTags:[],podTags:[],routeTags:[],carrier:'',queried:false,page:1},
   profile:{preferences:{routes:['Route A'],groups:['Group A']}},useDefaults:true,
   auth:{user_id:'fixture',role:'sales'},role:'sales'};
 const ctx = vm.createContext({S,SALES_PORT_FILTER_MAX:3,$:el,URLSearchParams,JSON,document:{querySelectorAll(){return [];},body:{classList:{toggle(){}}}},
-  esc:String,renderPersonalScope(){},salesExactFilters(){return true;},commitAllTags(){},startCompanyLookups(){},resetRealtimeEtd(){},salesLoad(){calls.push('salesLoad');}});
+  esc:String,renderPersonalScope(){},renderSourceGroupScope(){},renderSalesClearAction(){},hasSalesFilter(){return false;},newSalesQueryId(){return 'preference-query-id';},salesExactFilters(){return true;},commitAllTags(){},startCompanyLookups(){},cancelScheduledSalesPreview(){},setSalesSourceCollapsed(){},scheduleSalesPreviewLoad(){calls.push('salesPreview');},realtimeQueryState(){return S.sales.realtimeQuery||(S.sales.realtimeQuery={});},setRealtimeContainer(){},renderRealtimeTags(){},resetRealtimeEtd(){},salesLoad(){calls.push('salesLoad');}});
 for (const name of ['salesQueryParams','salesRequestParams','resetPersonalQuery','salesSearch','clearSalesSearch']) vm.runInContext(source(sales,name),ctx);
 let params = ctx.salesRequestParams();
 assert.equal(params.get('display_mode'),'preferred');
 assert.deepEqual(JSON.parse(params.get('display_routes')),['Route A']);
 assert.deepEqual(JSON.parse(params.get('display_groups')),['Group A']);
-el('sf-route').value='Route C'; el('sf-group').value='Group B';
+S.sales.routeTags=['Route C']; el('sf-group').value='Group B';
 ctx.salesSearch();
 params = ctx.salesRequestParams();
 assert.equal(params.get('route'),'Route C');
@@ -44,8 +44,8 @@ const ne = id => {
   if (!noticeElements.has(id)) noticeElements.set(id, {value:'',innerHTML:'',querySelector(){return null;},querySelectorAll(){return [];}});
   return noticeElements.get(id);
 };
-const nc = vm.createContext({S,NOTICE_UI:noticesUi,NOTICE_UI_PAGE_SIZE:20,NOTICE_DEMO_MODE:false,URLSearchParams,JSON,ne,
-  currentCatTab(){return 'dyn';},noticeSetMode(){},noticeApi:async url=>{noticeRequests.push(url);return {rows:[],groups:[],routes:[],tags:[],total:0};},
+const nc = vm.createContext({S,NOTICE_UI:noticesUi,NOTICE_UI_PAGE_SIZE:20,URLSearchParams,JSON,ne,noticeSaveGroupFilters(){},
+  currentCatTab(){return 'dyn';},noticeSetMode(){},noticeIsAdmin(){return false;},noticeApi:async url=>{noticeRequests.push(url);return {rows:[],groups:['Group B'],group_regions:{'Group B':'测试区域'},routes:[],tags:[],total:0};},
   noticeOptions(){return '';},noticeIcon(){return '';},noticeBoardHtml(){return '';},nh:String,
   noticeScopeHtml(){return '';},noticeBindImages(){},noticeScheduleAlignment(){},
   noticeRenderComposeScope(){},noticeHighlightMatches(){},noticeRenderReviewQueue(){},

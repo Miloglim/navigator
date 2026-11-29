@@ -11,8 +11,8 @@
   "shard_offsets_seconds": {
     "A": 0,
     "B": 300,
-    "C": 600,
-    "D": 900
+    "D": 900,
+    "C": 600
   },
   "windows": [
     {

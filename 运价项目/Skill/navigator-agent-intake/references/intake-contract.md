@@ -47,6 +47,7 @@ Required: `起运港`, `目的港`, `船司`, `柜型`, `海运费USD`, and at l
 | `有效期起`, `有效期止` | `YYYY-MM-DD` |
 | `船期ETD` | `YYYY-MM-DD` when explicitly known |
 | `T/T航程`, `目免`, `亏舱费` | Non-negative integers |
+| `亏舱费币种` | Three-letter currency code for dead freight, independent from freight currency; defaults to `USD` |
 | `AI判断`, `备注`, `发送人` | Optional text; use `AI判断=是` only for the documented validity fallback |
 | `图片名`, `运价图片` | Optional evidence filename/reference |
 
@@ -54,7 +55,7 @@ Required: `起运港`, `目的港`, `船司`, `柜型`, `海运费USD`, and at l
 
 Required: `起运港`, `船司`, at least one of `目的港` / `航线` / `航线服务`, and at least one of `有效期起` / `有效期止`.
 
-Allowed optional fields include `目的港`, `航线`, `航线服务`, `船名航次`, `舱位类型`, `柜型`, `箱量`, `箱型箱量`, `船期截关`, `船期ETD`, `价格USD`, `T/T航程`, `AI判断`, `备注`, `发送人`, `图片名`, `舱位图`.
+Allowed optional fields include `目的港`, `航线`, `航线服务`, `船名航次`, `舱位类型`, `柜型`, `箱量`, `箱型箱量`, `船期截关`, `船期ETD`, `价格USD`, `亏舱费`, `亏舱费币种`, `T/T航程`, `AI判断`, `备注`, `发送人`, `图片名`, `舱位图`.
 
 `舱位类型` must be one of `现舱`, `加班船`, `放舱开放`, `售罄`, `舱位紧张`, `截关截单`, `撤载改期`, `箱子动态`, `空班`, `跳港`, `首航`, or empty.
 

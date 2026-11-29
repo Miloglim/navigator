@@ -1166,7 +1166,10 @@ def step_build(d, st):
                 rec["消息原文"] = compose_text(src)
                 rec["消息ID"] = src["id"]
                 vtxt = r.get("有效期船期") or ""
-                vf, vt, ev, ai = vdates(vtxt, src["t"][:10], group)
+                if not vtxt and r.get("船名航次") and r.get("船期截关"):
+                    vtxt = r.get("船期截关") or ""
+                validity_kind = "rates" if tbl == "rate" else "space"
+                vf, vt, ev, ai = vdates(vtxt, src["t"][:10], validity_kind, group)
                 for _k, _v in (("有效期起", vf), ("有效期止", vt), ("船期ETD", ev)):
                     if _v:
                         rec[_k] = _v
@@ -1194,7 +1197,7 @@ def step_build(d, st):
         if src and src.get("img"):
             r["record"]["图片名"] = ",".join(src["img"])
     # 规整（2026-09-17 审查修复：删除 _enum_ok 本地静默丢弃。原注释"台账服务端不强校验"已过时——
-    # 服务端闸门现强校验柜型四档 + 舱位类型 11 档，非法值照提交会被判 check_status='failed'
+    # 服务端闸门现强校验柜型五档 + 舱位类型 11 档，非法值照提交会被判 check_status='failed'
     # 进人工复核队列；本地丢弃 + 水位照推 = 该消息永久丢失、无人知道）
     clean = []
     for r in recs:

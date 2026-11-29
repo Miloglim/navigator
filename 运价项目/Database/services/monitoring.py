@@ -3,16 +3,19 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Mapping
+from zoneinfo import ZoneInfo
 
 HEALTH_OK = "ok"
 HEALTH_ATTENTION = "attention"
 HEALTH_UNKNOWN = "unknown"
 RECENT_WINDOW_HOURS = 24
+LOCAL_TZ = ZoneInfo("Asia/Shanghai")
 
 
 def _at(value: Any) -> datetime | None:
     try:
-        return datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=LOCAL_TZ) if parsed.tzinfo is None else parsed
     except ValueError:
         return None
 
@@ -23,7 +26,9 @@ def summarize_runs(
     group_names: Mapping[str, str] | None = None,
 ) -> Dict[str, Any]:
     """Summarize receipt facts without filesystem, database, or network access."""
-    now = now or datetime.now()
+    now = now or datetime.now(LOCAL_TZ)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=LOCAL_TZ)
     group_names = group_names or {}
     runs = sorted(receipts, key=lambda r: str(r.get("created_at") or ""), reverse=True)
     groups: Dict[str, Dict[str, Any]] = {}

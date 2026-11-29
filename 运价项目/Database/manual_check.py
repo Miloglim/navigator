@@ -596,8 +596,8 @@ def main() -> int:
         call("/api/pending", "POST", {"kind": "rates", "origin": "agent", "records": [
             dict(RB, **{"柜型": "40GP", "消息ID": "EXP-P3", "消息原文": "EXP-P3 普柜不该被改成高柜"})]}, token)
         rows = staged("EXP-P3")
-        ck("40GP 不被悄悄归成 40HQ/HC，按柜型三档打回",
-           len(rows) == 1 and rows[0]["check_status"] == "failed"
+        ck("40GP 作为独立五档柜型通过，不归成 40HQ/HC",
+           len(rows) == 1 and rows[0]["check_status"] == "passed"
            and str((rows[0].get("payload") or {}).get("柜型")) == "40GP",
            rows and str((rows[0].get("payload") or {}).get("柜型")))
 

@@ -1,0 +1,13 @@
+{
+ "_source": "Skill/freight-rate-heartbeat/references/群聊规范/上海中印红/规范.md:165",
+ "_confirmed": "2026-11-27 群规范记录，4 报价 + 1 舱位全匹配",
+ "assertions": [
+  {"id": "A1", "desc": "运价 4 条", "where": {"_table": "rate"}, "count": {"equals": 4}},
+  {"id": "A2", "desc": "CHENNAI 20GP 3000", "where": {"目的港": "Chennai", "柜型": "20GP", "海运费USD": 3000}, "kind": "exists"},
+  {"id": "A3", "desc": "CHENNAI 40HQ 3000", "where": {"目的港": "Chennai", "柜型": "40HQ/HC", "海运费USD": 3000}, "kind": "exists"},
+  {"id": "A4", "desc": "VIZAG 20GP 3100", "where": {"目的港": "Visakhapatnam", "柜型": "20GP", "海运费USD": 3100}, "kind": "exists"},
+  {"id": "A5", "desc": "VIZAG 40HQ 3200", "where": {"目的港": "Visakhapatnam", "柜型": "40HQ/HC", "海运费USD": 3200}, "kind": "exists"},
+  {"id": "A6", "desc": "四档承运人统一 UNIFEEDER", "where": {"_table": "rate", "船司": "UNIFEEDER"}, "count": {"equals": 4}},
+  {"id": "A7", "desc": "SOHAR 加班另出一条舱位", "where": {"_table": "space", "目的港": "Sohar"}, "count": {"equals": 1}}
+ ]
+}

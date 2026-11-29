@@ -65,3 +65,14 @@ Thumbs.db
 运价项目/**/*.lock
 运价项目/tmp_master.json
 运价项目/$null
+
+# ---- 本机备份与临时产物（2026-11-30）----
+/backups/
+/freight_project/
+运价项目/output/
+运价项目/ops/_tmp/
+运价项目/Database/perf-*.cjs
+运价项目/Database/debug-*.png
+运价项目/Database/test-*.cjs
+运价项目/Database/ops/runtime.json.before-*
+运价项目/Database/debug-ft.cjs

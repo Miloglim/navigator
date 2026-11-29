@@ -46,9 +46,8 @@ def account_library_status(candidate, operators):
     names = {str(candidate.get('name') or '').strip(),
              *(str(value).strip() for value in candidate.get('names') or [])}
     names.discard('')
-    exact = [row for row in operators if str(row.get('publisher_name') or '').strip() in names]
-    if not exact:
-        exact = [row for row in operators if str(row.get('name') or '').strip() in names]
+    exact = [row for row in operators if any(str(row.get(key) or '').strip() in names
+                                              for key in ('publisher_name', 'display_name', 'name'))]
     if len(exact) != 1:
         return {'registered': False, 'ambiguous': len(exact) > 1}
     row = exact[0]

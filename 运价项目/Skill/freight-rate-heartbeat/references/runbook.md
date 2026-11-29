@@ -37,7 +37,7 @@ dws chat +messages-resource-download --resource-id "<mediaId>" --message-id "<op
 
 ## 校验
 
-台账侧机械校验（起运港/目的港/船司/航线命中主数据 + 必填 + 整数价 + ISO 有效期），skill 只补台账不做的**柜型三档 / 舱位类型八档**枚举自守（`pipeline.py._enum_ok`，非法直接丢弃不进待审核）。
+台账侧机械校验（起运港/目的港/船司/航线命中主数据 + 必填 + 整数价 + ISO 有效期 + 五档柜型 / 十一档舱位类型），`pipeline.py._enum_ok` 继续做提交前自守，非法值不会静默入库。
 
 - 查暂存：`GET /api/pending?status=awaiting|all&kind=` （带 `x-push-token`）。
 - 查业务表/历史：`GET /api/rates_grouped`、`/api/space_grouped`（免写令牌）。

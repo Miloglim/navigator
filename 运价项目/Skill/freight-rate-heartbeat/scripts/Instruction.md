@@ -14,7 +14,7 @@
 | `record_builder.py` | 模板引擎：从落盘消息文本里抽字段，**直出中文字段候选记录**（`draft_rate.json`/`draft_space.json`）+ `needs_llm.json`。稳定模板核对港口/条目/产品唯一性指纹，失败整条丢给 Agent | 不调网络；读 `config/chat_sources.json`(群画像)、消费 `ocr_cache`（识图结果）；调 `validity_parser` 解析日期 |
 | `ledger_client.py` | 台账对接的唯一一层：封装对 `manual_server` 的 HTTP。**写入只有 `submit()`→`/api/pending`**；`validate()`→`/api/validate`(只读)、`master()`→`/api/master`(读主数据) | `POST /api/pending`、`POST /api/validate`、`GET /api/master?full=1`（默认 `127.0.0.1:8795`，令牌 `x-push-token`）|
 | `watermark.py` | 水位线：记每个群上次拉到哪一刻。`get` 出拉取起点，`set` 在提交成功后推进 | 无网络；读写 `RUNTIME_DIR/watermark.json`，读 `config/chat_sources.json` |
-| `validity_parser.py` | 有效期唯一口径：把 `9.10-9.16`/`9/7开`/`8-Sep to 14-Sep` 等自由文本解析成 `valid_from/valid_to/etd` 的 ISO 日期。跨年/半拉子等有兜底 | 无网络、无外部依赖（纯函数） |
+| `validity_parser.py` | 有效期唯一口径：把 `9.10-9.16`/`9/7开`/`8-Sep to 14-Sep` 等自由文本解析成 `valid_from/valid_to/etd` 的 ISO 日期。ETD 可作结束日；完全无日期时舱位 +2 天、运价 +7 天 | 无网络、无外部依赖（纯函数） |
 | `test_record_builder.py` | 价卡/矩阵业务回归：柜型同价/异价、有效期优先级、零价、暂停行、45HQ限制、引用图片语义分流 | 只调用本地模板，不联网、不写库 |
 | `llm_output_contract.md` | 告诉 LLM/Agent 它产出的 `llm_out_*.json` 该长什么样（中文字段键、别自己算派生价、引用回复怎么表达） | 无代码；是 `pipeline.py` 合并 LLM 判定时的输入格式契约 |
 
@@ -22,7 +22,7 @@
 
 - 写入**只走 `/api/pending`**（进待审核），绝不碰 `/api/push`、`/api/record/*`、`/api/master/save`——那些是人工/维护口子。
 - 港口/船司/航线的归一（别名→规范名、港群双向展开）**只在台账 `Master` 里算**；本包脚本发原值、发 `/api/validate` 看结果，不自建第二套映射。
-- 柜型三档、舱位类型八档台账**不兜底**，由 `pipeline.py._enum_ok` 在提交前自守。
+- 柜型五档、舱位类型十一档由台账与 `pipeline.py._enum_ok` 双层校验，非法值不得静默入库。
 
 ## 预检失败的执行顺序（5.7.2）
 

@@ -6,10 +6,10 @@
 
 项目根 `C:\Users\YQN\Documents\正式版运价库\运价项目`；脚本 `Skill\freight-rate-heartbeat\scripts\pending_quality.py`；Python使用已安装的 `C:\Users\YQN\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe`。以下相对命令须在脚本目录执行，自动任务应传绝对脚本路径。
 
-1. 每轮 `pending_quality.py next --limit 2`。返回统一 `{ok,data?,error?}`；data.items为空静默结束。只领取自动采集、awaiting的rates/space，以来源群+消息ID合并两表完整组。高风险的已过组优先，没有风险信号的组也排队，不能只看failed。
+1. 每轮 `pending_quality.py next --limit 2`。返回统一 `{ok,data?,error?}`；data.items为空静默结束。只领取自动采集、awaiting的rates/space，以来源群+消息ID合并两表完整组。高风险的已过组优先，没有风险信号的组也排队，不能只看failed。定向处理已知异常时可用 `--message-id <openMessageId>`（可重复）只领取指定来源组，仍先同步全量队列，不会把其他组标成失效。
 2. 逐组读取evidence_file的source.rows、逐字source_text以及knowledge_files中的全部契约、全局规则、本群规范、共享规范、业务沉淀；逐张打开original_images核对完整表格/页脚/定义，不以OCR缓存代替原图。引用内容与本次附件必须分开。记录实际读过的路径及其作用；哈希证明文件版本，不证明理解正确。
 3. 核查每个主报价块的起运港、目的港/港群及跨国同名、船司、柜型与配价、所有港口/船期行、运价/现舱分块、条件费用、船名航次、有效期与ETD、主图/引用图。校验passed只代表字段合法，不代表业务正确。风险信号只排序，不能据此直接修正或认定错误。
-4. 缺原图时按DWS技能读取本条确切消息/附件，保留来源证据，下载到Database/images；原文无法核实、群路由不存在、规范冲突则needs_human。补证据后且尚未修改业务数据前，运行 `pending_quality.py refresh --claim <claim>`，它会核对待审版本未变并重新生成证据包。缺证据不能谎报reviewed/repaired。
+4. 缺原图时按DWS技能读取本条确切消息/附件，保留来源证据，下载到Database/images；`mediaId=@...` 与 `mediaId=$...` 都必须保留前缀定位真实文件，不能把 @ 当成临时符号剥掉。原文无法核实、群路由不存在、规范冲突则needs_human。补证据后且尚未修改业务数据前，运行 `pending_quality.py refresh --claim <claim>`，它会核对待审版本未变并重新生成证据包。缺证据不能谎报reviewed/repaired。
 
 ## 有依据修正的边界
 
@@ -18,6 +18,9 @@
 - 主数据只认GET /api/master?full=1。判断是错字、别名缺口、真实缺港还是歧义；必要时查官方资料。有官方证据的新港/有群依据的别名仅走ledger_client.ensure_master，不覆盖主数据、不制造全球别名。无依据保持未知，转人工。
 - 保存修改前整组快照、拟改字段及依据到Database/ops/reports/pending-quality-YYYYMMDD/。只修当前源已过且未审的Agent条目，走ledger_client.repair_pending，逐条带expected_signature和真实group_spec/original_image/official_source依据。它保留编号、原始payload和编辑日志；禁止直接SQL写业务库、正式记录接口、放行/驳回/删除接口。
 - 漏行若原文/原图明确，只把确认缺失的产品交给 `ledger_client.submit_missing()`；它向POST /api/pending同时传两个保护开关，保留同源已有编号和编辑日志，只新增缺行。禁止用普通 `submit()` 重提修复后的整组，禁止覆盖其他来源；未经独立原图核对不得宣称补齐。不能通过改通过/未过结论实现整组展示。
+- 同一消息ID再次暂存时，必须同时对照该消息已 approved 或 awaiting/passed 的产品。优先按船司、起运港、规范目的港、柜型、价格、有效期和船名航次比对；缺目的港的失败候选还可用同一 `_source_row`、柜型、价格和价格分类映射到唯一已修复产品。命中精确重放时驳回新候选、保留原通过记录和逐条映射；不能为清空 failed 猜字段，也不能覆盖已放行产品。
+
+- 提单式 space 库存图按箱量保留实际可售数量。完全同港、同柜型、同箱量的物理行会由台账按产品去重，因此遗漏的相同行应汇总为该产品的箱量并列出全部提单号；需要修改既有 space 的 `箱量/箱型箱量` 时，使用带原图证据的 `repair_pending`，保留来源和审计。
 - 业务只修一轮。写入后的服务端结果和重新读取用于确认，不触发第二轮修正，也不调用采集advance推进水位。剩余错误/不确定/并发改变交人工。传输异常先读现状，不盲重试已成功的修复；部分成功留快照和逐条回执，不再自动重写已修条目。
 
 ## 结案、监控与沉淀

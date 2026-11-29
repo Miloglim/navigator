@@ -13,10 +13,11 @@ def record_request(connection, request_id, method, path, status_code, duration_m
                    user_id=None, role="", client_ip="", created_at=None):
     if not str(path or "").startswith("/api/"):
         return False
+    stamp = created_at or datetime.now(BUSINESS_TIMEZONE).isoformat(timespec="seconds")
     connection.execute(
         f"INSERT INTO {API_EVENT_TABLE}(request_id,created_at,method,path,status_code,duration_ms,user_id,role,client_ip) "
         "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(request_id) DO NOTHING",
-        (str(request_id)[:96], created_at or datetime.now(BUSINESS_TIMEZONE).isoformat(timespec="seconds"),
+        (str(request_id)[:96], stamp,
          str(method).upper()[:8], str(path)[:160], int(status_code), max(0, int(duration_ms)),
          str(user_id)[:120] if user_id else None, str(role or "")[:24], str(client_ip or "")[:64]),
     )

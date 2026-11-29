@@ -1,0 +1,159 @@
+<div class="ops-tabs">
+
+  <button class="active" data-tab="admin" onclick="switchCfgTab('admin')">库管理</button>
+  <button data-tab="alias" onclick="switchCfgTab('alias')">别名管理</button>
+  <button data-tab="company-mappings" onclick="switchCfgTab('company-mappings')">公司接口映射</button>
+  <button data-tab="candidates" onclick="switchCfgTab('candidates')">候选管理<span class="pending-dot" data-q="candidates"></span></button>
+  <button data-tab="publishers" onclick="switchCfgTab('publishers')">报价发布人</button>
+
+  <span id="cfg-fold-actions" style="margin-left:auto;display:flex;gap:6px">
+    <button class="btn-ghost" onclick="zfSetAll(true)">全部展开</button>
+    <button class="btn-ghost" onclick="zfSetAll(false)">全部折叠</button>
+  </span>
+</div>
+
+<!-- Admin Panel：航管账号库 + 群聊库 -->
+<div class="ops-panel active" id="panel-admin">
+  <div class="parse-result" style="margin-top:20px">
+    <div class="zone-title">群聊库
+      <span class="badge badge-type">已录入的群</span>
+      <button class="btn-ghost" style="margin-left:auto" onclick="importGroups()">从 groups.json 一键导入</button>
+    </div>
+    <div class="form-grid" id="grp-form"></div>
+    <div class="form-actions">
+      <button class="btn-submit" onclick="saveGroup()">保存群聊</button>
+      <button class="btn-reset" onclick="resetGrpForm()">清空</button>
+    </div>
+    <div class="admin-list" id="grp-list"></div>
+  </div>
+
+  <div class="parse-result" style="margin-top:20px">
+    <div class="zone-title">映射库
+      <span class="badge badge-type">港口 / 船司 / 航线 / 发送人</span>
+      <span class="admin-tip">录入端候选与自动归一都吃这里；本页保存后会即时刷新候选，不用等</span>
+      <button class="btn-submit" style="margin-left:auto" onclick="newMdForm()">+ 新增</button>
+      <button class="btn-ghost" onclick="mdReload()">重载</button>
+    </div>
+    <div class="manage-filters" style="margin-bottom:10px">
+      <select id="md-table" onchange="mdSwitch()">
+        <option value="ports">港口</option>
+        <option value="carriers">船司</option>
+        <option value="routes">航线</option>
+        <option value="senders">发送人词典（录入联想）</option>
+        <option value="port_groups">港群</option>
+      </select>
+      <input type="text" id="md-q" oninput="mdRender()"
+             style="min-width:240px;padding:6px 10px;border:1px solid var(--border);border-radius:6px">
+      <select id="md-route-filter" aria-label="港口航线归属" onchange="mdRender()"></select>
+      <span class="mg-count" id="md-count"></span>
+    </div>
+    <div id="md-mode-tip" style="padding:6px 12px;margin-bottom:8px;border-radius:6px;font-size:13px;background:#f1f5f9;color:#475569">点右上「+ 新增」建一条；点列表「编辑」改现有条目（规范名/缩写是主键，锁死不可改，改名请新增新的+删除旧的）</div>
+    <div class="form-grid" id="md-form"></div>
+    <div class="form-actions">
+      <button class="btn-submit" onclick="saveMaster()">保存</button>
+      <button class="btn-reset" onclick="newMdForm()">清空/新建</button>
+    </div>
+    <div class="admin-list" id="md-list"></div>
+  </div>
+</div>
+
+
+<div class="ops-panel" id="panel-company-mappings">
+  <div class="parse-result">
+    <div class="zone-title">公司接口映射 <button class="btn-ghost" style="margin-left:auto" onclick="loadCompanyMappings()">刷新</button></div>
+    <p>确认后所有人查公司运价时优先使用此对应关系。停用后暂停该名称的公司查价，本地运价不受影响。</p>
+    <div class="manage-filters">
+      <input id="cm-search" placeholder="搜索本地名称、公司名称或编号" oninput="renderCompanyMappings()">
+      <select id="cm-filter" onchange="renderCompanyMappings()"><option value="">全部状态</option><option value="pending">待确认</option><option value="confirmed">已确认</option><option value="disabled">已停用</option></select>
+      <button class="btn-ghost" onclick="newCompanyMapping()">新增映射</button>
+      <span id="cm-count"></span>
+    </div>
+    <form onsubmit="event.preventDefault();saveCompanyMapping()">
+      <div class="form-grid">
+        <label class="form-field">类型<select id="cm-kind" onchange="companyMappingChoices()"><option value="port">港口</option><option value="carrier">船司</option></select></label>
+        <label class="form-field">本地规范名<input id="cm-local" list="cm-options" required autocomplete="off"><datalist id="cm-options"></datalist></label>
+        <label class="form-field">公司编号<input id="cm-id" type="number" min="1" step="1" required></label>
+        <label class="form-field">公司代码<input id="cm-code"></label>
+        <label class="form-field">公司名称<input id="cm-name"></label>
+        <label class="form-field">备注<input id="cm-note" maxlength="1000"></label>
+      </div>
+      <div class="form-actions"><button type="button" class="btn-ghost" id="cm-probe" onclick="probeCompanyMapping()">自动匹配</button><button type="submit" class="btn-submit" id="cm-save">保存并确认</button><button type="button" class="btn-reset" onclick="newCompanyMapping()">取消编辑</button></div>
+    </form>
+    <div id="cm-status" role="status"></div>
+    <div id="cm-list" class="admin-list" style="overflow-x:auto"></div>
+  </div>
+</div>
+<!-- Alias Panel：作用域别名（(scope_group, kind, alias) 三列联合主键，运行时 expand_cn 消费） -->
+<div class="ops-panel" id="panel-alias">
+  <div class="parse-result">
+    <div class="zone-title">别名管理
+      <span class="badge badge-type">scope=群 + kind=列 联合主键，运行时归一消费</span>
+      <span class="admin-tip">seed_v1 灌入 + 人工新增；改法：搜定位后点「编辑」，主键 (alias·kind·scope_group) 任一变化视为新建</span>
+      <button class="btn-ghost" style="margin-left:auto" onclick="openAliasEditor()">+ 新增别名</button>
+    </div>
+    <div class="manage-filters" style="margin-bottom:10px">
+      <select id="al-kind" onchange="loadAlias()">
+        <option value="">全部 kind</option>
+        <option value="pol">起运港 pol</option>
+        <option value="pod">目的港 pod</option>
+        <option value="carrier">船司 carrier</option>
+        <option value="route">航线 route</option>
+        <option value="space_type">舱位类型</option>
+        <option value="ctype">柜型</option>
+        <option value="price">价格</option>
+        <option value="remark">备注</option>
+        <option value="schedule">船期</option>
+      </select>
+      <input type="text" id="al-group" onchange="loadAlias()" placeholder="scope_group 精确匹配（* = 全局）" style="min-width:220px;padding:6px 10px;border:1px solid var(--border);border-radius:6px">
+      <input type="text" id="al-q" oninput="scheduleAliasSearch()" placeholder="搜索 alias 或 target" style="min-width:240px;padding:6px 10px;border:1px solid var(--border);border-radius:6px">
+      <button class="btn-ghost" onclick="loadAlias()">刷新</button>
+      <span class="mg-count" id="al-count"></span>
+    </div>
+    <div class="admin-list" id="al-list"></div>
+    <div class="manage-filters" style="margin-top:10px">
+      <button class="btn-ghost" id="al-prev" onclick="loadAlias(AL.offset - ALIAS_PAGE_SIZE)" disabled>上一页</button>
+      <span class="mg-count" id="al-page"></span>
+      <button class="btn-ghost" id="al-next" onclick="loadAlias(AL.offset + ALIAS_PAGE_SIZE)" disabled>下一页</button>
+    </div>
+  </div>
+</div>
+
+<!-- Candidates Panel：P1c+ 演化闭环，difflib 扫 failed pending 生成的规则候选（从航管端迁入主数据） -->
+<div class="ops-panel" id="panel-candidates">
+  <div class="parse-result">
+    <div class="zone-title">候选管理
+      <span class="badge badge-type">批准即写入 alias_scope 或主数据 aliases；驳回后同规则不再重复推荐</span>
+      <span class="admin-tip">来源：difflib 扫 pending errors 里"未命中主数据"的字段值找相近规范名；confidence 是相似度（0.75 起）；evidence_count 累计同 (群,kind,alias→target) 出现的 pending 数</span>
+      <button class="btn-ghost" style="margin-left:auto" onclick="runGenerate()">跑一次扫描</button>
+    </div>
+    <div class="manage-filters" style="margin-bottom:10px">
+      <select id="cd-status" onchange="loadCandidates()">
+        <option value="pending" selected>待批准</option>
+        <option value="approved">已批准</option>
+        <option value="rejected">已驳回</option>
+        <option value="">全部状态</option>
+      </select>
+      <select id="cd-source" onchange="loadCandidates()">
+        <option value="">全部来源</option>
+        <option value="difflib_scan">difflib 扫描</option>
+        <option value="agent_observation">agent 观察</option>
+        <option value="audit_correction">审核反向</option>
+        <option value="manual">人工</option>
+      </select>
+      <button class="btn-ghost" onclick="loadCandidates()">刷新</button>
+      <span class="mg-count" id="cd-count"></span>
+    </div>
+    <div class="admin-list" id="cd-list"></div>
+  </div>
+</div>
+<div class="ops-panel" id="panel-publishers"><section class="publisher-page">
+<header class="publisher-head"><div><div class="monitor-eyebrow">Config / Publishers</div><h1>报价发布人识别</h1><div id="publisher-meta" class="publisher-meta">正在读取采集识别依据…</div></div><div class="monitor-actions"><button class="btn-submit" onclick="loadPublisherAccounts()">刷新</button></div></header>
+<div id="publisher-error" class="monitor-error" hidden></div>
+<div id="publisher-kpis" class="publisher-kpis"></div>
+<div class="publisher-banner"><b>与采集链路同步</b><span>航管确认按群管理，同一群支持多位航管；有账号 ID 时排除对所有现有及新增来源群生效，没有账号 ID 时按完整姓名仅排除当前来源群。</span></div>
+<div class="publisher-toolbar"><input id="publisher-search" type="search" placeholder="搜索姓名或账号 ID" aria-label="搜索姓名或账号 ID" oninput="renderPublisherAccounts()"><select id="publisher-group" aria-label="来源群" onchange="renderPublisherAccounts()"><option value="">全部来源群</option></select><select id="publisher-status" aria-label="识别状态" onchange="renderPublisherAccounts()"><option value="">全部状态</option><option value="publisher">已识别航管</option><option value="managed">人工确认</option><option value="accounted">已入人员与账号</option><option value="account_pending">已确认待补录</option><option value="candidate">候选观察</option><option value="insufficient">证据不足</option><option value="excluded">排除名单</option><option value="missing">缺少账号 ID</option></select><small id="publisher-match"></small></div>
+<div id="publisher-list"></div>
+<h2 class="publisher-section-title">采集应用情况</h2><div id="publisher-collection" class="publisher-history"></div>
+<h2 class="publisher-section-title">账号变更记录</h2><div id="publisher-history" class="publisher-history"></div>
+<details id="publisher-warnings" style="margin-top:20px;color:#8493a0;font-size:12px"><summary>证据读取说明</summary><div id="publisher-warning-detail"></div></details>
+</section></div>

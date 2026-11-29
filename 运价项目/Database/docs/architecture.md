@@ -42,7 +42,7 @@
 - **闸门表**：`pending_records`（agent/导入先落这里，带 `check_status`/`errors`/`action`）。
 - **权限表**：`operators`（航管负责航线/群 + 匹配模式）、`chat_groups`（群可见性）。
 
-**值的硬规范（进库前必须满足）**：起运港/目的港/船司/航线要么命中主数据要么留空；价格/天数一律非负整数；有效期是 ISO 日期；柜型四档、舱位类型十一档；`消息原文` 逐字（引用回复自带引用块）；`origin=agent` 时 `消息时间` 保留传入的真值。命中不了的 → 打回 `failed` 进待审核交人工，**不污染业务表**。
+**值的硬规范（进库前必须满足）**：起运港/目的港/船司/航线要么命中主数据要么留空；价格/天数一律非负整数；有效期是 ISO 日期；柜型五档、舱位类型十一档；`消息原文` 逐字（引用回复自带引用块）；`origin=agent` 时 `消息时间` 保留传入的真值。命中不了的 → 打回 `failed` 进待审核交人工，**不污染业务表**。
 
 ## 为什么这么设计（技术方案的取舍）
 
@@ -67,6 +67,7 @@
 |---|---|---|
 | `GET /api/rates` `/api/space` | 读 | 扁平查询（港群双向展开） |
 | `GET /api/rates_grouped` `/api/space_grouped` | 读 | 折叠视图 + 历史轨迹 |
+| `GET /api/partner/v1/rates` 等 | 外部只读 | Partner API，独立 Bearer，仅返回英文公开运价字段 |
 | `GET /api/master?full=1` | 读 | 主数据合法值（归一以它为准） |
 | `POST /api/validate` | 只读预检 | 每条 `{ok, resolved, errors}`，不写库 |
 | `POST /api/pending` | **唯一写入口** | agent/导入进待审核（`kind`\|`table` 都可） |

@@ -25,8 +25,8 @@ def seed(conn):
 
 def quote(route=""):
     return {"起运港": POL, "目的港": PORT_A, "船司": CARRIER, "航线": route,
-            "柜型": "20GP", "海运费USD": "100", "有效期起": "2026-09-28",
-            "有效期止": "2026-10-28", "消息原文": "isolated membership regression"}
+            "柜型": "20GP", "海运费USD": "100", "有效期起": "2099-01-01",
+            "有效期止": "2099-12-31", "消息原文": "isolated membership regression"}
 
 
 def verify_port_route_flow(case, conn):
@@ -119,6 +119,22 @@ class PortRoutesTests(unittest.TestCase):
         self.assertEqual(manualdb.get_master(self.conn).derive_route("Test route group"), LANE_B)
         manualdb.master_save(self.conn, "ports", {"name": PORT_B, "routes_list": []})
         self.assertEqual(manualdb.get_master(self.conn).derive_route("Test route group"), "")
+
+    def test_master_route_save_revalidates_affected_pending(self):
+        seed(self.conn)
+        missing_route = "Test Lane Later"
+        ids = manualdb.stage_pending(
+            self.conn, manualdb.get_master(self.conn), "rates", [quote(missing_route)], auto_suggest=False)
+        before = self.conn.execute(
+            "SELECT check_status,errors FROM pending_records WHERE id=?", (ids[0],)).fetchone()
+        self.assertEqual(before["check_status"], "failed")
+        manualdb.master_save(self.conn, "routes", {"name": missing_route, "active": 1})
+        result = manualdb.revalidate_pending_after_master_change(self.conn, "routes", missing_route)
+        self.assertEqual(result["fixed"], 1)
+        after = self.conn.execute(
+            "SELECT check_status,errors FROM pending_records WHERE id=?", (ids[0],)).fetchone()
+        self.assertEqual(after["check_status"], "passed")
+        self.assertEqual(json.loads(after["errors"]), [])
 
     def test_reject_invalid_and_conflicting_contracts(self):
         seed(self.conn)

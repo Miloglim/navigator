@@ -9,7 +9,7 @@ DATABASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DATABASE))
 import manualdb
 import postgresdb
-from services.master_resolution import alias_list, validate_group_names
+from services.master_resolution import alias_list, member_list, validate_group_names
 MERGE_LOCK_TIMEOUT_SECONDS = 5
 
 
@@ -28,8 +28,8 @@ def merge(connection, canonical, sources, apply=False):
     rows = [by_name[name] for name in sources]
     baseline = rows[0]
     def meaning(row):
-        return (row.get("kind") or "pod", frozenset(alias_list(row.get("members"))),
-                frozenset(alias_list(row.get("specials"))))
+        return (row.get("kind") or "pod", frozenset(member_list(row.get("members"))),
+                frozenset(member_list(row.get("specials"))))
     if any(meaning(row) != meaning(baseline) for row in rows):
         raise ValueError("member/special/direction differs; these are not duplicate groups")
     existing = by_name.get(canonical)
@@ -45,7 +45,7 @@ def merge(connection, canonical, sources, apply=False):
     ports = [dict(row) for row in connection.execute("SELECT name,active FROM ports")]
     validate_group_names(proposed, expected_groups, ports)
     known_ports = {row["name"] for row in ports if row["active"]}
-    if not set(alias_list(proposed.get("members"))) <= known_ports:
+    if not set(member_list(proposed.get("members"))) <= known_ports:
         raise ValueError("group contains noncanonical or inactive port members")
     scopes = [dict(row) for row in connection.execute("SELECT * FROM alias_scope ORDER BY alias,kind,scope_group")]
     defaults = [dict(row) for row in connection.execute("SELECT name,default_pol FROM chat_groups ORDER BY name")]

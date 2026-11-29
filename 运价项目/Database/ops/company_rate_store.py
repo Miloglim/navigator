@@ -4,11 +4,12 @@ import json
 import time
 
 
-def create_task(connection, task_id, user_id, kind, signature, query, now_epoch):
+def create_task(connection, task_id, user_id, kind, signature, query, now_epoch, activity_query_id=""):
     connection.execute(
-        "INSERT INTO company_rate_tasks(task_id,user_id,kind,query_signature,query_json,status,created_at,updated_at) "
-        "VALUES(?,?,?,?,?,'queued',?,?)",
-        (task_id, user_id, kind, signature, json.dumps(query, ensure_ascii=False, sort_keys=True), now_epoch, now_epoch),
+        "INSERT INTO company_rate_tasks(task_id,user_id,activity_query_id,kind,query_signature,query_json,status,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?,'queued',?,?)",
+        (task_id, user_id, activity_query_id, kind, signature,
+         json.dumps(query, ensure_ascii=False, sort_keys=True), now_epoch, now_epoch),
     )
     connection.commit()
 

@@ -164,6 +164,8 @@ def _priced_pairs(record):
 def _normalize_ctype(value):
     if value.upper() in {"45HQ", "45HC", "45HQ/HC"}:
         return "45HQ/HC"
+    if value.upper() in {"40GP", "40DC", "40DV"}:
+        return "40GP"
     return "40HQ/HC" if value.upper() in {"40HQ", "40HC", "40H", "40HQ/HC"} else value.upper()
 
 

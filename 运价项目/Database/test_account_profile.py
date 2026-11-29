@@ -27,7 +27,7 @@ def verify_profile(case, connect):
         manualdb.save_operator(c,{'name':'profile-sales','role':'sales','password_hash':server.password_hash('fixture-pass')})
         manualdb.save_operator(c,{'name':'other-sales','role':'sales','password_hash':server.password_hash('fixture-pass')})
         for index,(route,group) in enumerate([('Route A','Group A'),('Route B','Group A'),('Route C','Group B')]):
-            c.execute('INSERT INTO freight_items(record_type,route,source_group,container_type,status,content_key,entry_id) VALUES(?,?,?,?,?,?,?)',('rates',route,group,'20GP','当前有效','fixture-sign-'+str(index),'fixture-entry-'+str(index)))
+            c.execute('INSERT INTO freight_items(record_type,route,source_group,container_type,status,content_key,entry_id,valid_from,valid_to) VALUES(?,?,?,?,?,?,?,?,?)',('rates',route,group,'20GP','当前有效','fixture-sign-'+str(index),'fixture-entry-'+str(index),'2000-01-01','2099-12-31'))
         c.commit()
     finally:c.close()
     with patch.object(server,'conn',side_effect=connect):

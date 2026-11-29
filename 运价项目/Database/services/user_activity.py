@@ -13,9 +13,15 @@ from core.activity_contracts import (
     ACTIVITY_MAX_VALUE_LENGTH,
     ACTIVITY_PAGE_SIZE,
     ACTIVITY_QUERY_FIELDS,
+    SEARCH_QUERY_ID_MAX_LENGTH,
     ACTIVITY_CATEGORIES,
     ACTIVITY_DISPLAY_MODES,
     ACTIVITY_HIDE_ADMIN_PARAM,
+    INTERACTION_EVENT_TYPES,
+    INTERACTION_MAX_BATCH,
+    INTERACTION_METADATA_FIELDS,
+    INTERACTION_METADATA_TEXT_LIMIT,
+    INTERACTION_TEXT_LIMIT,
     QUOTE_USAGE_ACTIONS,
     QUOTE_USAGE_FIELDS,
     QUOTE_USAGE_KINDS,
@@ -24,6 +30,20 @@ from core.activity_contracts import (
 
 
 CLIENT_EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+SEARCH_QUERY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]+$")
+INTERACTION_SENSITIVE_FIELD_RE = re.compile(
+    r"password|passwd|token|secret|api.?key|credential|cookie|密码|令牌|密钥|验证码", re.IGNORECASE)
+
+
+def normalize_search_query_id(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if (len(text) > SEARCH_QUERY_ID_MAX_LENGTH
+            or len(text) < 16
+            or not SEARCH_QUERY_ID_RE.fullmatch(text)):
+        raise ValueError("query_id 无效")
+    return text
 
 
 def quote_usage_payload(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -60,6 +80,63 @@ def page_open_payload(body: Mapping[str, Any]) -> dict[str, str]:
             or not CLIENT_EVENT_ID_RE.fullmatch(client_event_id)):
         raise ValueError("client_event_id 无效")
     return {"page": page, "client_event_id": client_event_id}
+
+
+def interaction_batch(body: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(body, dict) or set(body) - {"events"}:
+        raise ValueError("互动记录请求包含未知字段")
+    events = body.get("events")
+    if not isinstance(events, list) or not 1 <= len(events) <= INTERACTION_MAX_BATCH:
+        raise ValueError("互动记录数量无效")
+    allowed = {
+        "event_type", "client_event_id", "page", "component", "component_label",
+        "action", "target", "field_label", "before", "after", "metadata",
+    }
+    normalized = []
+    seen = set()
+    for raw in events:
+        if not isinstance(raw, dict) or set(raw) - allowed:
+            raise ValueError("互动记录包含未允许字段")
+        event_type = str(raw.get("event_type") or "").strip()
+        client_event_id = str(raw.get("client_event_id") or "").strip()
+        page = str(raw.get("page") or "/").strip()
+        component = str(raw.get("component") or "").strip()
+        component_label = str(raw.get("component_label") or "").strip()
+        action = str(raw.get("action") or event_type).strip()
+        target = str(raw.get("target") or "").strip()
+        field_label = str(raw.get("field_label") or "").strip()
+        before = str(raw.get("before") if raw.get("before") is not None else "").strip()
+        after = str(raw.get("after") if raw.get("after") is not None else "").strip()
+        if event_type not in INTERACTION_EVENT_TYPES or not component or not action:
+            raise ValueError("互动事件类型或组件无效")
+        if not page.startswith("/") or len(page) > ACTIVITY_MAX_PAGE_LENGTH:
+            raise ValueError("互动页面无效")
+        if (not client_event_id or len(client_event_id) > ACTIVITY_MAX_CLIENT_EVENT_ID_LENGTH
+                or not CLIENT_EVENT_ID_RE.fullmatch(client_event_id) or client_event_id in seen):
+            raise ValueError("互动事件编号无效或重复")
+        if len(component_label) > 200 or len(target) > 240 or len(field_label) > 160:
+            raise ValueError("互动组件信息过长")
+        if len(before) > INTERACTION_TEXT_LIMIT or len(after) > INTERACTION_TEXT_LIMIT:
+            raise ValueError("字段修改内容过长")
+        if event_type == "field_change" and not field_label:
+            raise ValueError("字段修改需要字段名称")
+        if event_type == "field_change" and INTERACTION_SENSITIVE_FIELD_RE.search(field_label + " " + target):
+            raise ValueError("敏感字段不记录修改内容")
+        metadata = raw.get("metadata") or {}
+        if not isinstance(metadata, dict) or set(metadata) - INTERACTION_METADATA_FIELDS:
+            raise ValueError("互动附加字段无效")
+        metadata = {
+            key: str(value or "")[:INTERACTION_METADATA_TEXT_LIMIT]
+            for key, value in metadata.items()
+        }
+        seen.add(client_event_id)
+        normalized.append({
+            "event_type": event_type, "client_event_id": client_event_id, "page": page,
+            "component": component[:120], "component_label": component_label, "action": action[:120],
+            "target": target, "field_label": field_label, "before": before, "after": after,
+            "metadata": metadata,
+        })
+    return normalized
 
 
 def search_properties(query: Mapping[str, Any], endpoint: str) -> dict[str, Any]:
@@ -124,6 +201,8 @@ def event_category(source: str, action: str) -> str:
         return "access" if action == "page_open" else "query"
     if source == "quote":
         return "quote"
+    if source == "interaction":
+        return "access" if action == "page_view" else "interaction"
     if (action.startswith("login_") or action.startswith("security_")
             or action in {"password_changed", "account_registered"}):
         return "security"

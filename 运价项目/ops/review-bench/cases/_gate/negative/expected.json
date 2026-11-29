@@ -1,0 +1,17 @@
+{
+ "_synthetic": true,
+ "records": [
+  {"_table": "rate", "起运港": "Shekou", "目的港": "Istanbul", "船司": "HPL", "柜型": "20GP", "柜型细分": "",
+   "海运费USD": 1200, "currency": "USD", "ETD": "2026-12-06", "运输方式": "DIRECT", "箱量": "", "箱型箱量": "",
+   "T/T航程": "", "目免": "", "船名航次": "", "亏舱费": "", "亏舱费币种": "", "_source_row": "image:1:row:3"},
+  {"_table": "rate", "起运港": "Shekou", "目的港": "Istanbul", "船司": "HPL", "柜型": "40GP", "柜型细分": "40GP",
+   "海运费USD": 1200, "currency": "USD", "ETD": "2026-12-06", "运输方式": "DIRECT", "箱量": "", "箱型箱量": "",
+   "T/T航程": "", "目免": "", "船名航次": "", "亏舱费": "", "亏舱费币种": "", "_source_row": "image:1:row:4"},
+  {"_table": "rate", "起运港": "Shekou", "目的港": "Istanbul", "船司": "HPL", "柜型": "40HQ/HC", "柜型细分": "",
+   "海运费USD": 1300, "currency": "USD", "ETD": "2026-12-06", "运输方式": "DIRECT", "箱量": "", "箱型箱量": "",
+   "T/T航程": "", "目免": "", "船名航次": "", "亏舱费": "", "亏舱费币种": "", "_source_row": "image:1:row:4"},
+  {"_table": "rate", "起运港": "Shekou", "目的港": "Constanta", "船司": "HPL", "柜型": "40HQ/HC", "柜型细分": "",
+   "海运费USD": 5700, "currency": "USD", "ETD": "2026-12-06", "运输方式": "VIA Piraeus", "箱量": "5", "箱型箱量": "5*40HQ",
+   "T/T航程": "", "目免": 14, "船名航次": "ANTONIA MAERSK 648W", "亏舱费": 300, "亏舱费币种": "CNY", "_source_row": "image:1:row:9"}
+ ]
+}

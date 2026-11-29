@@ -1,7 +1,7 @@
 import logging
 import threading
 import uuid
-from freight_flow.core.contracts import PULSE_SECONDS, POLL_SECONDS
+from freight_flow.core.contracts import PULSE_SECONDS, POLL_SECONDS, MAX_FANOUT_RECOVERIES
 from freight_flow.core.errors import AgentBlockedError
 
 LOG = logging.getLogger("worker")
@@ -74,32 +74,45 @@ def work(store, adapter, stop, once=False, owner=None, gate=None, on_agent_block
             try:
                 results = store.results(task['run_id'])
                 repaired = isinstance(exc, ValueError) and store.repair(task, str(exc))
-                # Once raw evidence is prepared, a model timeout must become a visible
-                # evidence-only review item even when extract never produced records.
-                technical_partial = not isinstance(exc, ValueError) and (
-                    results.get('prepare') is not None or results.get('extract') is not None)
-                message_partial = task.get('mode') == 'production-message'
-                if not repaired and message_partial and hasattr(adapter, 'deliver_partial') and (
-                        isinstance(exc, ValueError) or technical_partial):
+                fanout_exhausted = (task.get('mode') == 'production-batch' and task.get('stage') == 'fanout'
+                                    and int(task.get('recoveries') or 0) >= MAX_FANOUT_RECOVERIES)
+                fanout_handled = False
+                if fanout_exhausted and hasattr(adapter, 'deliver_batch_review'):
+                    fanout_handled = True
                     try:
-                        receipt = adapter.deliver_partial(task, results, str(exc))
-                        if technical_partial:
-                            receipt = {**receipt, 'failure_kind': 'technical'}
+                        receipt = adapter.deliver_batch_review(task, results, str(exc))
                         store.finish_partial(task, receipt, str(exc))
-                        LOG.info("[%s] %s 已部分送审、读回并形成可见待核回执",
-                                 task['run_id'], task['stage'])
+                        LOG.info('[%s] fanout 已转待核并释放群 lane', task['run_id'])
                     except Exception as delivery_exc:
-                        LOG.exception("[%s] 部分交付未形成完整回执，保留任务自动重试", task['run_id'])
-                        store.finish(task, error='部分交付失败: ' + str(delivery_exc), retryable=True)
-                elif not repaired:
-                    if hasattr(adapter, 'report_failure'):
+                        LOG.exception('[%s] fanout 待核交付失败，保留自动重试', task['run_id'])
+                        store.finish(task, error='fanout待核交付失败: ' + str(delivery_exc), retryable=True)
+                if not fanout_handled:
+                    # Once raw evidence is prepared, a model timeout must become a visible
+                    # evidence-only review item even when extract never produced records.
+                    technical_partial = not isinstance(exc, ValueError) and (
+                        results.get('prepare') is not None or results.get('extract') is not None)
+                    message_partial = task.get('mode') == 'production-message'
+                    if not repaired and message_partial and hasattr(adapter, 'deliver_partial') and (
+                            isinstance(exc, ValueError) or technical_partial):
                         try:
-                            adapter.report_failure(task, str(exc), results)
-                        except Exception:
-                            LOG.exception("[%s] %s 待核问题通知失败；任务仍标记待人工核对",
-                                          task["run_id"], task["stage"])
-                    store.finish(task, error=str(exc), retryable=not isinstance(exc, ValueError),
-                                 terminal_status='NEEDS_REVIEW' if isinstance(exc, ValueError) else None)
+                            receipt = adapter.deliver_partial(task, results, str(exc))
+                            if technical_partial:
+                                receipt = {**receipt, 'failure_kind': 'technical'}
+                            store.finish_partial(task, receipt, str(exc))
+                            LOG.info("[%s] %s 已部分送审、读回并形成可见待核回执",
+                                     task['run_id'], task['stage'])
+                        except Exception as delivery_exc:
+                            LOG.exception("[%s] 部分交付未形成完整回执，保留任务自动重试", task['run_id'])
+                            store.finish(task, error='部分交付失败: ' + str(delivery_exc), retryable=True)
+                    elif not repaired:
+                        if hasattr(adapter, 'report_failure'):
+                            try:
+                                adapter.report_failure(task, str(exc), results)
+                            except Exception:
+                                LOG.exception("[%s] %s 待核问题通知失败；任务仍标记待人工核对",
+                                              task["run_id"], task["stage"])
+                        store.finish(task, error=str(exc), retryable=not isinstance(exc, ValueError),
+                                     terminal_status='NEEDS_REVIEW' if isinstance(exc, ValueError) else None)
             except ValueError:
                 LOG.warning("[%s] 已拒绝迟到结果", task["run_id"])
         finally:

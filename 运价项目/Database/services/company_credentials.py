@@ -6,11 +6,18 @@ from core.company_credentials_contracts import (
     LOOPBACK_ADDRESSES,
 )
 
+def require_admin(role):
+    if role != "admin":
+        raise PermissionError("仅管理员可查看公司接口凭据状态")
+
+
+def is_local_admin(role, client_ip):
+    return role == "admin" and str(client_ip or "") in LOOPBACK_ADDRESSES
+
 
 def require_local_admin(role, client_ip):
-    if role != "admin":
-        raise PermissionError("仅管理员可维护公司接口凭据")
-    if str(client_ip or "") not in LOOPBACK_ADDRESSES:
+    require_admin(role)
+    if not is_local_admin(role, client_ip):
         raise PermissionError("公司接口凭据只能在服务器本机维护")
 
 

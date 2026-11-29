@@ -1,10 +1,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import manualdb
 import manual_server
 from core.feedback_contracts import FEEDBACK_DISMISS_ROUTE, FEEDBACK_ROUTE
+from core.notification_contracts import ITEM_FEEDBACK_NOTIFICATION_KIND
 from ops import item_feedback
 from transport.access_rules import authorize
 
@@ -14,9 +16,10 @@ class ItemFeedbackTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.conn = manualdb.connect(Path(self.temp.name) / "feedback.db")
         self.conn.execute(
-            "INSERT INTO freight_items(entry_id,content_key,record_type,pol,pod,carrier,container_type,price_usd,status) "
-            "VALUES(?,?,?,?,?,?,?,?,?)",
-            ("frt_test", "feedback-test", "rates", "SHA", "HAM", "MSC", "40HQ", 2650, "当前生效"))
+            "INSERT INTO freight_items(entry_id,content_key,record_type,pol,pod,carrier,container_type,price_usd,status,valid_from,valid_to,transport_mode) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("frt_test", "feedback-test", "rates", "SHA", "HAM", "MSC", "40HQ", 2650, "当前生效",
+             "2000-01-01", "2099-12-31", "VIA Singapore"))
         self.conn.commit()
 
     def tearDown(self):
@@ -45,6 +48,7 @@ class ItemFeedbackTest(unittest.TestCase):
         row = item_feedback.read(self.conn, "frt_test")["feedback"][0]
         self.assertEqual(row["author_avatar_id"], "av2-w01-1")
         self.assertEqual(row["author_name"], "销售甲")
+
         self.assertNotIn("preferences_json", row)
         previous = dict(manual_server.CFG)
         manual_server.CFG.update(db=str(Path(self.temp.name) / "feedback.db"), backend="sqlite")
@@ -66,6 +70,15 @@ class ItemFeedbackTest(unittest.TestCase):
         row = item_feedback.read(self.conn, "frt_test")["feedback"][0]
         self.assertIsNone(row["author_avatar_id"])
         self.assertEqual(row["author_name"], "销售甲")
+
+    def test_transport_mode_is_correctable(self):
+        created = item_feedback.create(
+            self.conn, "frt_test", {"transport_mode": "DIRECT"},
+            {"transport_mode": "VIA Singapore"}, "客户确认", "usr_sales", "销售甲",
+            "2026-09-30 12:00:00")
+        self.assertEqual(created["fields"], ["transport_mode"])
+        feedback = item_feedback.read(self.conn, "frt_test")["feedback"][0]
+        self.assertEqual(feedback["suggested_value"], "DIRECT")
 
     def test_reject_conflict_stale_and_forbidden_fields(self):
         first = item_feedback.create(self.conn, "frt_test", {"price_usd": "2550"},
@@ -101,6 +114,46 @@ class ItemFeedbackTest(unittest.TestCase):
                              {"price_usd": "2600"}, "新依据", "usr_b", "销售乙", "2026-09-30 12:05:00")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM item_feedback WHERE status='stale'").fetchone()[0], 1)
         self.assertEqual(item_feedback.read(self.conn, "frt_test")["feedback"][0]["suggested_value"], "2500")
+
+    def test_direct_correction_needs_no_reason_and_notifies_admin(self):
+        self.conn.execute(
+            "INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,1)",
+            ("usr_admin", "admin-login", "管理员", "admin"))
+        self.conn.commit()
+        previous = dict(manual_server.CFG)
+        manual_server.CFG.update(db=str(Path(self.temp.name) / "feedback.db"), backend="sqlite")
+        try:
+            response = manual_server.act_feedback_create({
+                "entry_id": "frt_test", "changes": {"price_usd": "2550"},
+                "expected": {"price_usd": "2650"}, "_actor_id": "usr_sales",
+                "_actor_display": "销售甲"})
+        finally:
+            manual_server.CFG.update(previous)
+        self.assertTrue(response["ok"], response)
+        self.assertGreaterEqual(response["data"]["notified"], 1)
+        feedback = item_feedback.read(self.conn, "frt_test")["feedback"][0]
+        self.assertEqual(feedback["note"], "销售直接修改订正")
+        notice = self.conn.execute(
+            "SELECT recipient_id,kind,title,entity_id FROM account_notifications WHERE kind=?",
+            (ITEM_FEEDBACK_NOTIFICATION_KIND,)).fetchone()
+        self.assertEqual((notice["recipient_id"], notice["title"], notice["entity_id"]),
+                         ("usr_admin", "销售提交修改订正", "frt_test"))
+
+    def test_notification_failure_keeps_saved_correction(self):
+        previous = dict(manual_server.CFG)
+        manual_server.CFG.update(db=str(Path(self.temp.name) / "feedback.db"), backend="sqlite")
+        try:
+            with patch.object(manual_server.notifications, "notify_role", side_effect=RuntimeError("notification down")), \
+                    patch.object(manual_server, "log"):
+                response = manual_server.act_feedback_create({
+                    "entry_id": "frt_test", "changes": {"price_usd": "2550"},
+                    "expected": {"price_usd": "2650"}, "_actor_id": "usr_sales",
+                    "_actor_display": "销售甲"})
+        finally:
+            manual_server.CFG.update(previous)
+        self.assertTrue(response["ok"], response)
+        self.assertEqual(response["data"]["notified"], 0)
+        self.assertEqual(item_feedback.read(self.conn, "frt_test")["feedback"][0]["suggested_value"], "2550")
 
     def test_sales_queries_attach_only_relevant_entry_feedback(self):
         item_feedback.create(self.conn, "frt_test", {"price_usd": "2550"},

@@ -28,6 +28,7 @@ GROUPS = [
     ("CAR", "加勒比", "Colon/Cartagena/Barranquilla/Santa Marta/Kingston/Caucedo/"
                      "Manzanillo(PA)/Rio Haina"),
     ("MEX", "墨西哥", "Manzanillo(MX)/Lazaro Cardenas"),
+    ("USGC", "美湾（US Gulf Coast）", "Houston/Mobile/New Orleans/Tampa"),
 ]
 # 口语写法 → 主数据里的规范名（Caldera/Cartagena/Manzanillo 都是跨国同名，必须指明是哪个）
 FIX = {"Colon": "Cristobal", "Paranagua": "Paranaguá", "Lazaro Cardenas": "Lázaro Cárdenas",

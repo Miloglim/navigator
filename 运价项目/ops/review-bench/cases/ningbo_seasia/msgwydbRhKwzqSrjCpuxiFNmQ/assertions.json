@@ -1,0 +1,8 @@
+{
+ "_source": "Skill/freight-rate-heartbeat/references/群聊规范/宁波-东南亚询价群/规范.md:163",
+ "_confirmed": "2026-11-27 群规范记录",
+ "assertions": [
+  {"id": "A1", "desc": "林查班 1450/40HQ 一条", "where": {"目的港": "Laem Chabang", "柜型": "40HQ/HC", "海运费USD": 1450}, "count": {"equals": 1}},
+  {"id": "A2", "desc": "外配成本写进价格分类，不能只写备注", "contains": {"价格分类": "外配成本"}, "count": {"min": 1}}
+ ]
+}

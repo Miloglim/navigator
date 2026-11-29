@@ -32,8 +32,10 @@ class CompanyRateStoreTests(unittest.TestCase):
         self.assertEqual(fresh["results"][0]["items"], [{"product_id": 8}])
 
     def test_task_owner_isolation(self):
-        create_task(self.connection, "task-1", "usr-1", "company", "sig", {}, 100)
+        create_task(self.connection, "task-1", "usr-1", "company", "sig", {}, 100,
+                    activity_query_id="query-1")
         self.assertIsNone(get_task(self.connection, "task-1", "usr-2"))
+        self.assertEqual(get_task(self.connection, "task-1", "usr-1")["activity_query_id"], "query-1")
 
     def test_company_source_preferences_are_boolean_and_old_clients_preserve_them(self):
         base = {"routes": [], "groups": [], "ctypes": [], "start_tab": "rates"}

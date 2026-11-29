@@ -30,6 +30,17 @@ const fs=require('fs');
     assert.equal(await page.locator('#company-rate-realtime th[data-realtime-sort]').count(),9,'all live-rate data columns are sortable');
     assert.equal(await page.locator('#company-rate-realtime th[data-realtime-sort="ocean_price"]').getAttribute('aria-sort'),'ascending');
     assert.deepEqual(await carrierOrder(),['CMA','ZIM','COSCO'],'live rates default to lowest ocean price');
+    const sortVisuals=await page.evaluate(()=>{
+      const style=selector=>{
+        const button=document.querySelector(selector+' button'), arrow=button.querySelector('.sales-sort-arrow');
+        return {buttonColor:getComputedStyle(button).color,buttonBg:getComputedStyle(button).backgroundColor,arrowColor:getComputedStyle(arrow).color,arrowOpacity:getComputedStyle(arrow).opacity};
+      };
+      return {active:style('#company-rate-realtime th[data-realtime-sort="ocean_price"]'),inactive:style('#company-rate-realtime th[data-realtime-sort="carrier"]')};
+    });
+    assert.notEqual(sortVisuals.active.buttonBg,'rgba(0, 0, 0, 0)','active sort header has a persistent background');
+    assert.equal(sortVisuals.active.arrowOpacity,'1','active direction arrow is fully visible');
+    assert.equal(sortVisuals.inactive.arrowOpacity,'0.9','inactive sort arrow remains clearly visible');
+    assert.notEqual(sortVisuals.inactive.buttonColor,'rgb(148, 163, 184)','sortable labels are darker than plain headers');
 
     const oceanHeader=page.locator('#company-rate-realtime th[data-realtime-sort="ocean_price"] button');
     await oceanHeader.click();

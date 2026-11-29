@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import time
@@ -286,7 +287,8 @@ def evidence_files(work):
     paths = (list(work.glob('run_*/raw/pull_*.json'))
              + list(work.glob('run_*/raw_archive/pull_*.json'))
              + list(work.glob('msgs_*/*.json'))
-             + list(work.glob('run_*/pull_receipt_*.json')))
+             + list(work.glob('run_*/pull_receipt_*.json'))
+             + list(work.parent.glob('orchestrator/artifacts/*/pull.json')))
     return sorted(set(paths), key=lambda path: str(path).lower())
 
 
@@ -295,7 +297,18 @@ def evidence_cache_key(work, groups, as_of):
     for path in evidence_files(work):
         try:
             stat = path.stat()
-            fingerprints.append((str(path.relative_to(work)), stat.st_mtime_ns, stat.st_size))
+            try:
+                name = str(path.relative_to(work))
+            except ValueError:
+                name = str(path)
+            fingerprints.append((name, stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            fingerprints.append((str(path), -1, -1))
+    control = Path(work).parent / 'orchestrator' / 'control.sqlite3'
+    for path in (control, Path(str(control) + '-wal'), Path(str(control) + '-shm')):
+        try:
+            stat = path.stat()
+            fingerprints.append((str(path), stat.st_mtime_ns, stat.st_size))
         except OSError:
             fingerprints.append((str(path), -1, -1))
     group_key = tuple(sorted((str(group['cid']), str(group['slug'])) for group in groups))
@@ -310,6 +323,23 @@ def read_evidence(work, groups, as_of):
             return deepcopy(_EVIDENCE_CACHE['value'])
     by_slug = {g['slug']: g for g in groups}
     messages, conflicts, warnings, intervals = {}, set(), [], {g['cid']: [] for g in groups}
+    def merge_message(raw, group):
+        message = normalize_message(raw)
+        if not message['message_id']:
+            return
+        key = (group['cid'], message['message_id'].removeprefix('msg//').rstrip('='))
+        old = messages.get(key)
+        if old:
+            for field in ('sender_id', 'sender_open_id'):
+                if old[field] and message[field] and old[field] != message[field]:
+                    conflicts.add(key)
+                if not message[field]:
+                    message[field] = old[field]
+            for field in ('sender', 'content'):
+                if '\ufffd' in message[field] and '\ufffd' not in old[field]:
+                    message[field] = old[field]
+        message.update(cid=group['cid'], slug=group['slug'])
+        messages[key] = message
     files = list(work.glob('run_*/raw/pull_*.json')) + list(work.glob('run_*/raw_archive/pull_*.json')) + list(work.glob('msgs_*/*.json'))
     for path in sorted(files, key=lambda p: p.stat().st_mtime):
         group = by_slug.get(path.stem.split('__', 1)[0].removeprefix('pull_'))
@@ -318,24 +348,58 @@ def read_evidence(work, groups, as_of):
         try:
             values = decode_messages(path.read_text(encoding='utf-8-sig'))
             for raw in values:
-                message = normalize_message(raw)
-                if not message['message_id']:
-                    continue
-                key = (group['cid'], message['message_id'].removeprefix('msg//').rstrip('='))
-                old = messages.get(key)
-                if old:
-                    for field in ('sender_id', 'sender_open_id'):
-                        if old[field] and message[field] and old[field] != message[field]:
-                            conflicts.add(key)
-                        if not message[field]:
-                            message[field] = old[field]
-                    for field in ('sender', 'content'):
-                        if '\ufffd' in message[field] and '\ufffd' not in old[field]:
-                            message[field] = old[field]
-                message.update(cid=group['cid'], slug=group['slug'])
-                messages[key] = message
+                merge_message(raw, group)
         except (OSError, ValueError, TypeError) as error:
             warnings.append({'source': str(path.relative_to(work)), 'reason': str(error)})
+    control = work.parent / 'orchestrator' / 'control.sqlite3'
+    if control.is_file():
+        try:
+            connection = sqlite3.connect(f"file:{control.as_posix()}?mode=ro", uri=True, timeout=1)
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """
+                SELECT r.id,r.created,
+                       CASE WHEN json_valid(r.input)
+                            THEN json_extract(r.input,'$.group.slug') END AS group_slug,
+                       p.result
+                FROM runs r JOIN tasks p ON p.run_id=r.id AND p.stage='pull'
+                WHERE r.mode='production-batch' AND p.status='SUCCEEDED'
+                ORDER BY r.created DESC
+                """).fetchall()
+        except (sqlite3.Error, OSError) as error:
+            rows = []
+            warnings.append({'source': 'orchestrator/control.sqlite3', 'reason': str(error)})
+        else:
+            for row in rows:
+                group = by_slug.get(str(row['group_slug'] or ''))
+                if not group:
+                    continue
+                try:
+                    fact = json.loads(row['result'] or '{}')
+                    envelope = fact.get('envelope') or {}
+                    values = envelope.get('messages') or []
+                    if (envelope.get('complete') is not True or envelope.get('paginationKnown') is not True
+                            or envelope.get('hasMore') is not False or envelope.get('partial')
+                            or envelope.get('truncated') or envelope.get('truncatedByPageLimit')
+                            or envelope.get('truncatedByResultLimit') or envelope.get('failedCount')
+                            or envelope.get('decryptFailedCount') or envelope.get('failures')
+                            or envelope.get('count') != len(values)):
+                        continue
+                    for raw in values:
+                        merge_message(raw, group)
+                    before = str(fact.get('before') or '').strip()
+                    pull_path = control.parent / 'artifacts' / str(row['id']) / 'pull.json'
+                    try:
+                        pulled_at = datetime.fromtimestamp(pull_path.stat().st_mtime, BUSINESS_ZONE).isoformat(timespec='seconds')
+                    except OSError:
+                        pulled_at = datetime.fromtimestamp(float(row['created']), BUSINESS_ZONE).isoformat(timespec='seconds')
+                    if before:
+                        intervals[group['cid']].append((before, pulled_at))
+                except (TypeError, ValueError, OSError) as error:
+                    warnings.append({'source': 'orchestrator/run/' + str(row['id']), 'reason': str(error)})
+        finally:
+            if 'connection' in locals():
+                connection.close()
     for path in work.glob('run_*/pull_receipt_*.json'):
         try:
             receipt = read_json(path)

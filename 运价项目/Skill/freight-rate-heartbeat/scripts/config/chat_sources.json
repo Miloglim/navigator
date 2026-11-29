@@ -224,7 +224,8 @@
     ],
     "routes": [
      "美西",
-     "美东"
+      "美东",
+      "美湾"
     ],
     "senders": {},
     "templates": [],
@@ -531,6 +532,27 @@
    }
   },
   {
+   "name": "MESA-上海中印红询价群",
+   "cid": "cidGXtI/QiW1boEaK83USUKuw==",
+   "slug": "mesa_shanghai_cimred",
+   "shard": "C",
+   "spec_dir": "references/群聊规范/MESA-上海中印红询价群",
+   "default_pol": "上海",
+   "profile": {
+    "carriers": ["OOCL", "SITC", "PIL", "MSC", "RCL", "HMM", "SNL", "SNKO", "WHL", "IAL", "TSL", "ESL", "HPL", "MSK", "EMC", "ZGWL", "KAWA", "OSL", "ONE"],
+    "routes": ["印度", "红海", "中东"],
+    "senders": {
+     "陈惠琳": "上海至印度、红海和中东的报价回复、价格表与现舱",
+     "蔡梓彤(violet)": "上海及长江内支线货盘询价",
+     "林钰婷": "上海至印度询价",
+     "杨恺怡": "上海至印度及特殊柜型货盘"
+    },
+    "templates": ["quote_reply", "inquiry", "rate_text", "space_text"],
+    "image_expect": "none",
+    "forwards_to": []
+   }
+  },
+  {
    "name": "东南亚 -- 埃及&土耳其",
    "cid": "cidFpSlqxXNpWrnanlFlY5xNQ==",
    "slug": "seasia_egypt_turkey",
@@ -575,13 +597,13 @@
    "spec_dir": "references/群聊规范/青岛-东南亚群",
    "default_pol": "青岛",
    "profile": {
-    "carriers": ["YML", "ASL"],
+    "carriers": ["YML", "ASL", "MCC"],
     "routes": ["台湾", "菲律宾"],
     "senders": {
      "Flora 陈孟": "青岛至高雄、马尼拉现舱和船期"
     },
-    "templates": ["space_text", "sailing_schedule"],
-    "image_expect": "none",
+    "templates": ["space_text", "sailing_schedule", "xlsx_contract_table"],
+    "image_expect": "xlsx|none",
     "forwards_to": []
    }
   },
@@ -619,6 +641,139 @@
      "韩彧jenny": "WHL越南线和YML泰国印尼运价及船期"
     },
     "templates": ["rate_text", "space_text", "price_table"],
+    "image_expect": "price_table|space",
+    "forwards_to": []
+   }
+  },
+  {
+   "name": "黑海+以色列 价格更新群",
+   "cid": "cidYWADL275nMP38ZwunN1BCw==",
+   "slug": "black_sea_israel_price",
+   "shard": "A",
+   "spec_dir": "references/群聊规范/黑海+以色列价格更新群",
+   "default_pol": "全国基本港",
+   "profile": {
+    "carriers": ["MSC", "MSK", "CMA", "AKK", "ONE", "HMM"],
+    "routes": ["黑海", "地东", "欧洲"],
+    "senders": {
+     "Hank张": "青岛及全国口岸至黑海、以色列现舱与海单报价",
+     "杜佳仪 Alby": "MSK 黑海周度价格与亏舱条件",
+     "王敏钰Ruby19047721203": "青岛至 Poti 货盘询价"
+    },
+    "templates": ["rate_text", "space_text", "price_table"],
+    "image_expect": "price_table|space",
+    "forwards_to": []
+   }
+  },
+  {
+   "name": "拉美拉美,海外销售最美(上海批量来~价格来~)",
+   "cid": "cidOOSnIeomj4J+GiS7ulLbQA==",
+   "slug": "shanghai_latam",
+   "shard": "A",
+   "spec_dir": "references/群聊规范/上海拉美",
+   "default_pol": "上海",
+   "profile": {
+    "carriers": ["MSC", "ZIM", "MSK", "HPL", "PIL", "HMM", "CMA", "COSCO", "OOCL"],
+    "routes": ["墨西哥", "南美西", "南美东", "加勒比", "中美洲"],
+    "senders": {
+     "张旭冉Hannah": "ZIM、MSK、HPL 墨西哥/南美东现舱与价格",
+     "刘燕 Angela": "COSCO、PIL、OOCL 南美线价格和更新",
+     "王玉 Emily": "MSC basket 舱位与 Callao 现舱",
+     "张洁珺 Jenny": "HMM、CMA 南美东/南美西船期与价格",
+     "Lucas-18101811831": "群务及功能通知，通常不是报价"
+    },
+    "templates": ["rate_text", "space_text", "price_table"],
+    "image_expect": "price_table|space",
+    "forwards_to": []
+   }
+  },
+  {
+   "name": "YQN Overseas Unit / Thailand + Malaysia拉美沟通群",
+   "cid": "cid7KGp2p3eThkNiqG0AhlwPQ==",
+   "slug": "yqn_overseas_thailand_malaysia_latam",
+   "shard": "D",
+   "spec_dir": "references/群聊规范/YQN Overseas Unit + Thailand + Malaysia拉美沟通群",
+   "default_pol": "",
+   "profile": {
+    "carriers": [],
+    "routes": ["拉美"],
+    "senders": {},
+    "templates": ["rate_text", "price_table", "space_text"],
+    "image_expect": "price_table|space",
+    "forwards_to": []
+   }
+  },
+  {
+   "name": "上海出口-东南亚航线-华东华南华北华中销售",
+   "cid": "cidQNz8IbP/6U34Eh9ITuV1YA==",
+   "slug": "shanghai_export_seasia_sales",
+   "shard": "D",
+   "spec_dir": "references/群聊规范/上海出口-东南亚航线-华东华南华北华中销售",
+   "default_pol": "上海",
+   "profile": {
+    "carriers": ["COSCO", "MSC", "MCC", "SITC", "MSK", "YML", "ASL", "CNC", "EMC", "WHL", "EAS"],
+    "routes": ["越南", "泰国", "印尼", "菲律宾", "东南亚"],
+    "senders": {
+     "石爱": "越南、印尼订舱指引与现舱报价",
+     "林栋-泰国菲律宾": "泰国、菲律宾预估指导卖价与现舱",
+     "鲍梦思": "上海至东南亚及东北亚船期与价格",
+     "卫林叶-Mars": "上海至越南、泰国等航线报价与超重条款"
+    },
+    "templates": ["rate_text", "space_text", "booking_guide", "price_table"],
+    "image_expect": "price_table|space",
+    "forwards_to": []
+   }
+  },
+  {
+   "name": "天津 东南亚航线报价群",
+   "cid": "cidhv1apdG4clv+f8SI/WFPoQ==",
+   "slug": "tianjin_seasia_quote",
+   "shard": "D",
+   "spec_dir": "references/群聊规范/天津-东南亚航线报价群",
+   "default_pol": "天津",
+   "profile": {
+    "carriers": ["MCC", "MSC", "ASL", "SITC", "CMA", "YML", "CNC", "EMC", "TS", "ZGWL"],
+    "routes": ["新加坡", "马来西亚", "印尼", "泰国", "东南亚"],
+    "senders": {
+     "周宇轩-ian": "MCC、百吉箱东现舱与东南亚报价",
+     "王晨": "东南亚即期价格、Jakarta 与林查班报价",
+     "东玮": "新马 MSC 运价与船期更新",
+     "彭侨 MICHAEL": "ASL 价格表、停接与船期通知",
+     "郝园静": "东南亚报价与群务信息"
+    },
+    "templates": ["rate_text", "space_text", "price_table", "notice"],
+    "image_expect": "price_table|space",
+    "forwards_to": []
+   }
+  },
+  {
+   "name": "青岛非洲报价群",
+   "cid": "cidDy7FAdzySVhRgRlytMF8GA==",
+   "slug": "qingdao_africa_quote",
+   "shard": "A",
+   "spec_dir": "references/群聊规范/青岛非洲报价群",
+   "default_pol": "青岛",
+   "profile": {
+    "carriers": ["MSK", "PIL", "COSCO", "CMA", "MSC"],
+    "routes": ["西非", "东非", "南非", "非洲"],
+    "senders": {"王凯Odelia": "青岛东西南非线下成本、船期与订舱指导"},
+    "templates": ["rate_text", "price_table", "notice"],
+    "image_expect": "price_table|space",
+    "forwards_to": []
+   }
+  },
+  {
+   "name": "天津 澳洲 非洲运价群",
+   "cid": "cidJqjBLqxrKeD8ybpMJRAscg==",
+   "slug": "tianjin_australia_africa_quote",
+   "shard": "B",
+   "spec_dir": "references/群聊规范/天津-澳洲-非洲运价群",
+   "default_pol": "天津",
+   "profile": {
+    "carriers": ["MSC", "PIL", "TSL", "MSK", "CMA"],
+    "routes": ["澳洲", "西非", "东非", "南非", "北非", "非洲"],
+    "senders": {"东玮": "MSC、PIL、TSL 澳洲与非洲周度运价和政策更新"},
+    "templates": ["rate_text", "price_table", "notice"],
     "image_expect": "price_table|space",
     "forwards_to": []
    }

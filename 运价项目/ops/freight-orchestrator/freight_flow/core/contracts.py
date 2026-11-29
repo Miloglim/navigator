@@ -17,7 +17,7 @@ class Reply(TypedDict, total=False):
     data: object
     error: str
 
-VERSION = "0.11.3"
+VERSION = "0.26.0"
 HOST = "127.0.0.1"
 PORT = 8797
 RUNS_PATH = "/api/runs"
@@ -28,6 +28,10 @@ TRACE_RUN_PATH = "/api/trace/run"
 TRACE_STREAM_PATH = "/api/trace/stream"
 TRACE_ACTION_PATH = "/api/trace/action"
 TRACE_IMAGE_PATH = "/api/trace/image"
+TRACE_FILE_PATH = "/api/trace/file"
+ISSUES_PATH = "/api/issues"
+ISSUE_DETAIL_PATH = "/api/issues/detail"
+ISSUE_ACTION_PATH = "/api/issues/action"
 RUNTIME_OVERVIEW_PATH = "/api/runtime"
 DWS_LOGIN_PATH = "/api/dws/login"
 RUNTIME_SCHEDULE_PATH = "/api/runtime/schedule"
@@ -39,12 +43,24 @@ LEASE_SECONDS = 120
 PULSE_SECONDS = 10
 POLL_SECONDS = 2
 AGENT_TIMEOUT_SECONDS = 180
+DOCUMENT_AGENT_TIMEOUT_SECONDS = 360
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = 30
 LIST_LIMIT = 100
+TRACE_RUNS_PER_GROUP = 5
+QUALITY_ALERT_WINDOW_SECONDS = 24 * 60 * 60
+QUALITY_ALERT_LIMIT = 100
+INITIAL_PULL_LOOKBACK_DAYS = 3
 INFRA_RECOVERY_SECONDS = 900
 INFRA_RECOVERY_MAX_SECONDS = 3600
 RECOVERY_BACKOFF_MAX_POWER = 2
+MAX_INFRA_RECOVERIES = 3
+MAX_FANOUT_RECOVERIES = 2
+FANOUT_RECOVERY_GUIDANCE = (
+    "fanout 自动恢复：必须重度复核原始消息和当前消息自有的图片。"
+    "不能解析引用图片；图片或文件归属仍有歧义时保留原词与证据并交待核。"
+    "不得因为缺少可识别字段而返回空结果或直接结束。"
+)
 COALESCED = "COALESCED"
 HELD = "HELD"
 NEEDS_REVIEW = "NEEDS_REVIEW"
@@ -62,8 +78,9 @@ DWS_TIMEOUT_SECONDS = 120
 DWS_PAGE_LIMIT = 500
 READBACK_PAGE_SIZE = 500
 RECENT_TRIGGER_LIMIT = 12
+EXACT_DUPLICATE_WINDOW_SECONDS = 600
 NAME_RESOLVE_BATCH_LIMIT = 200  # Database/core/master_resolution_contracts.py
-AI_VALIDITY_DAYS = 2
+AI_VALIDITY_DAYS = {"rates": 7, "rate": 7, "space": 2}
 YEAR_ROLLOVER_MONTHS = 6
 LABELS = {"classify": "消息分类", "vision": "原图识读", "extract": "报价解析",
           "inventory": "独立来源盘点", "coverage": "机械覆盖检查", "audit": "独立复核"}

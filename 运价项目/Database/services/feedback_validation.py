@@ -9,11 +9,11 @@ from core.feedback_contracts import (FEEDBACK_DATE_FIELDS, FEEDBACK_FIELDS,
 def normalize_feedback(changes, expected, note):
     if not isinstance(changes, dict) or not changes or len(changes) > FEEDBACK_MAX_FIELDS:
         raise ValueError("请至少修改一个字段")
-    if not isinstance(expected, dict) or not isinstance(note, str):
+    if not isinstance(expected, dict) or note is not None and not isinstance(note, str):
         raise ValueError("反馈格式不正确")
-    note = note.strip()
-    if not note or len(note) > FEEDBACK_MAX_NOTE_LENGTH:
-        raise ValueError("请填写简短的修改依据")
+    note = (note or "").strip() or "销售直接修改订正"
+    if len(note) > FEEDBACK_MAX_NOTE_LENGTH:
+        raise ValueError("修改说明过长")
     normalized = {}
     for field, value in changes.items():
         if field not in FEEDBACK_FIELDS or not isinstance(value, str) or len(value) > FEEDBACK_MAX_VALUE_LENGTH:

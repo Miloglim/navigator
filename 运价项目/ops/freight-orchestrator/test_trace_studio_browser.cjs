@@ -55,6 +55,7 @@ const runtime = {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}});
     const errors = [];
     let triggerBody = null;
+    const traceRunRequests = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('dialog', dialog => dialog.accept());
     await page.route('https://fonts.googleapis.com/**', route => route.abort());
@@ -65,6 +66,11 @@ const runtime = {
       const url = new URL(request.url());
       if (url.pathname === '/api/health') return route.fulfill({json: {ok: true, data: {worker_alive: true}}});
       if (url.pathname === '/api/runtime') return route.fulfill({json: {ok: true, data: runtime}});
+      if (url.pathname === '/api/issues') return route.fulfill({json: {ok: true, data: {
+        issues: [{id: 'issue-1', run_id: 'root-1', type: 'normalization_error', status: 'ESCALATED',
+          severity: 'critical', group_name: '测试群 A', reason: '报价未提取任何条目', updated: 1792742404}],
+        counts: {OPEN: 0, CLAIMED: 0, DIAGNOSED: 0, REPLAYING: 0, ESCALATED: 1},
+      }}});
       if (url.pathname === '/api/runtime/trigger') {
         triggerBody = request.postDataJSON();
         return route.fulfill({json: {ok: true, data: {group: runtime.groups[1], trigger_key: 'manual:test', run_ids: ['root-1']}}});
@@ -72,6 +78,7 @@ const runtime = {
       if (url.pathname === '/api/trace/roots') return route.fulfill({json: {ok: true, data: {runs: [{...root, tasks: undefined, events: undefined, review_root: {...reviewRoot, tasks: undefined, events: undefined}}]}}});
       if (url.pathname === '/api/trace/run') {
         const id = url.searchParams.get('id');
+        traceRunRequests.push(id);
         if (id === 'root-1') return route.fulfill({json: {ok: true, data: root}});
         if (id === 'review-root') return route.fulfill({json: {ok: true, data: reviewRoot}});
         if (id === 'child-1') return route.fulfill({json: {ok: true, data: child('child-1', '消息 1', 'QUEUED', 'QUEUED', '等待执行', 'QUEUED')}});
@@ -82,6 +89,7 @@ const runtime = {
 
     await page.goto('http://127.0.0.1:8797/studio', {waitUntil: 'domcontentloaded'});
     await page.locator('.child-row').first().waitFor();
+    assert.equal(traceRunRequests.filter(id => id === 'root-1').length, 1, 'initial load must fetch the selected root detail only once');
     assert.equal(await page.locator('.root-row').count(), 1, 'one production group must remain one tree row');
     assert.equal(await page.locator('.root-review-link').count(), 1, 'historical review is nested under the group row');
     assert.match(await page.locator('.root-row .root-meta').textContent(), /最近拉取/, 'production group shows its latest pull time');
@@ -97,6 +105,8 @@ const runtime = {
 
     await page.locator('.tab[data-tab="runtime"]').click();
     await page.locator('.shard-card').first().waitFor();
+    assert.match(await page.locator('#inspect-body').textContent(), /自动工单.*转人工/s, 'runtime inspector shows automatic issue state');
+    assert.match(await page.locator('#inspect-body').textContent(), /归一失败.*测试群 A/s, 'issue row identifies the affected group');
     assert.equal(await page.locator('.shard-card').count(), 2);
     assert.match(await page.locator('.shard-board').locator('xpath=..').textContent(), /分片编排.*2 个分片 · 2 个群/s);
     assert.match(await page.locator('.shard-card').first().textContent(), /A · 1 个群.*偏移 0 秒 · 0 分钟.*下一触发/s);

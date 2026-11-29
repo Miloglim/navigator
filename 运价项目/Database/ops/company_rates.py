@@ -1,6 +1,7 @@
 """External IO orchestration for optional company-rate searches."""
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import copy
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ from core.company_rates_contracts import (
     COMPANY_RATE_MAX_WORKERS,
     COMPANY_RATE_MAX_DETAIL_QUERIES,
     COMPANY_RATE_MAX_PAGES,
+    COMPANY_RATE_EXPAND_WINDOW_DAYS,
     COMPANY_RATE_DAY_MILLISECONDS,
     COMPANY_MAPPING_CACHE_SECONDS,
     COMPANY_MAPPING_CACHE_MAX_ENTRIES,
@@ -34,10 +36,13 @@ from services.company_rates import (
     build_carrier_match_request,
     build_city_ports_request,
     build_company_rate_request,
+    build_more_product_request,
     build_port_match_request,
     build_realtime_create_request,
     build_realtime_poll_request,
+    normalize_company_rate_items,
     normalize_gateway_response,
+    port_group_input_error,
     port_pairs,
     select_exact_carrier,
     select_exact_city,
@@ -231,7 +236,7 @@ class CompanyRateRuntime:
                 last_error = error
         raise last_error or ValueError("无法精确匹配船司：" + str(name))
 
-    def create(self, user_id, kind, query):
+    def create(self, user_id, kind, query, activity_query_id=""):
         if kind not in COMPANY_RATE_KINDS or not isinstance(query, dict):
             raise ValueError("公司查价请求格式不正确")
         pol = query.get("pol") or []
@@ -254,6 +259,14 @@ class CompanyRateRuntime:
         now_epoch = self.now()
         connection = self.connect()
         try:
+            master = self.master_provider(connection) if self.master_provider else {
+                "ports": [], "port_groups": [], "carriers": [],
+            }
+            group_error = port_group_input_error(
+                [*pol, *pod], master.get("port_groups", []), master.get("ports", []),
+            )
+            if group_error:
+                raise ValueError(group_error)
             try:
                 _, business_id = self._credentials()
             except ValueError:
@@ -265,7 +278,8 @@ class CompanyRateRuntime:
             signature = _signature({'query':query,'business_id':business_id,'mappings':decisions,'port_name_verification':True})
             cached = find_fresh(connection, user_id, kind, signature, now_epoch)
             task_id = "crt_" + uuid.uuid4().hex
-            create_task(connection, task_id, user_id, kind, signature, query, now_epoch)
+            create_task(connection, task_id, user_id, kind, signature, query, now_epoch,
+                        activity_query_id=activity_query_id)
         finally:
             connection.close()
         self.executor.submit(self._run, task_id, kind, query)
@@ -286,6 +300,7 @@ class CompanyRateRuntime:
             master = self.master_provider(connection) if self.master_provider else {"ports": [], "carriers": []}
             mappings = []
             failures = 0
+            resolution_errors = []
             def resolve_ports(names, side):
                 resolved = []
                 nonlocal failures
@@ -299,6 +314,7 @@ class CompanyRateRuntime:
                         stamp = self.now()
                         save_result(connection, task_id, side + ":" + str(name), [], stamp, stamp, str(error))
                         failures += 1
+                        resolution_errors.append(f"{side} {name}：{error}")
                 return resolved
             origins = resolve_ports(query.get("pol") or [], "起运港")
             destinations = resolve_ports(query.get("pod") or [], "目的港")
@@ -311,6 +327,8 @@ class CompanyRateRuntime:
             connection.execute("UPDATE company_rate_tasks SET query_json=? WHERE task_id=?",
                                (json.dumps({**query, "resolved_mappings": mappings}, ensure_ascii=False), task_id))
             connection.commit()
+            if resolution_errors and (not origins or not destinations):
+                raise ValueError("；".join(resolution_errors))
             pairs = port_pairs([row["id"] for row in origins], [row["id"] for row in destinations])
             jobs = {}
             with ThreadPoolExecutor(max_workers=COMPANY_RATE_MAX_WORKERS) as pool:
@@ -327,8 +345,8 @@ class CompanyRateRuntime:
                         items = future.result()
                         save_result(connection, task_id, f"{pol_id}:{pod_id}", items, stamp, stamp + ttl)
                         successes += 1
-                        if any(item.get('_company_missing_products') or item.get('_company_associated_unpriced_products')
-                               or item.get('_realtime_missing_carriers') for item in items):
+                        if any(item.get('_company_missing_products') or item.get('_realtime_missing_carriers')
+                               for item in items):
                             failures += 1
                     except Exception as error:  # pair failures are isolated and persisted
                         save_result(connection, task_id, f"{pol_id}:{pod_id}", [], stamp, stamp, str(error))
@@ -340,46 +358,180 @@ class CompanyRateRuntime:
         finally:
             connection.close()
 
+    def _drop_expired_company_rows(self, rows, query):
+        """公司的“更多运价”只在有效期内展示条目；接口日期按天存储，最后一天仍然有效。"""
+        today = self.now() * 1000
+        floor = max(today, query.get('valid_from') or 0)
+        cutoff = floor - COMPANY_RATE_DAY_MILLISECONDS
+        kept = []
+        for row in rows:
+            valid_to = row.get('valid_to')
+            if isinstance(valid_to, (int, float)) and 0 < valid_to < cutoff:
+                continue
+            kept.append(row)
+        return kept
+
+    @staticmethod
+    def _company_row_signature(item):
+        carrier = item.get('carrier_info') or {}
+        prices = tuple(sorted((str(price.get('price_unit')), str(price.get('show_price')))
+                              for price in item.get('product_price') or []
+                              if isinstance(price, dict) and price.get('show_price') not in (None, '')))
+        return (carrier.get('carrier_id') or carrier.get('carrier_code'),
+                item.get('valid_from'), item.get('valid_to'), prices)
+
+    def _duplicate_company_row(self, rows, item):
+        """接口同一报价会以 `_wc`/`_nc` 两种渠道标记各回一条，船司、有效期和价格都相同即视为同一条。"""
+        signature = self._company_row_signature(item)
+        return any(self._company_row_signature(row) == signature for row in rows)
+
+    def _expand_company_rows(self, user_id, pol_id, pod_id, rows):
+        expanded_rows = []
+        seen = set()
+        expanded_queries = 0
+        for row in rows:
+            carrier = row.get('carrier_info') or {}
+            can_expand = bool(carrier.get('carrier_id') and row.get('item_line_id')
+                              and row.get('product_id') and row.get('product_type')
+                              and row.get('valid_from') and row.get('valid_to'))
+            if can_expand and expanded_queries < COMPANY_RATE_MAX_DETAIL_QUERIES:
+                try:
+                    window = COMPANY_RATE_EXPAND_WINDOW_DAYS * COMPANY_RATE_DAY_MILLISECONDS
+                    today = self.now() * 1000
+                    # 只关心今天及之后（含今天到期那条），历史窗口仅留一天兜底。
+                    start = max(min(int(row['valid_from']), today - COMPANY_RATE_DAY_MILLISECONDS), 1)
+                    end = max(int(row['valid_to']), today) + window
+                    payload = build_more_product_request(
+                        user_id, pol_id, pod_id, [carrier['carrier_id']], row['item_line_id'],
+                        row.get('line_code') or '', row['product_id'], row['product_type'],
+                        start, end,
+                    )
+                    data = self._post(payload)
+                    content = data.get('content') if isinstance(data, dict) else None
+                    if isinstance(content, list) and content:
+                        expanded_items = normalize_company_rate_items(content)
+                        priced = any(any(isinstance(price, dict) and price.get('show_price') not in (None, '')
+                                        for price in (item.get('product_price') or [])) for item in expanded_items)
+                        if expanded_items and priced:
+                            row = {'_company_expanded_rows': expanded_items}
+                        # 展开后若没有价格，保留代表行，避免详情把价格擦掉。
+                    expanded_queries += 1
+                except ValueError:
+                    pass  # Keep the outer representative when expansion is unavailable.
+            if '_company_expanded_rows' in row:
+                candidates = row['_company_expanded_rows']
+            else:
+                candidates = [row]
+            for candidate in candidates:
+                identity = str(candidate.get('id') or candidate.get('product_id') or '') if isinstance(candidate, dict) else ''
+                if identity and identity in seen:
+                    continue
+                if identity:
+                    seen.add(identity)
+                expanded_rows.append(candidate)
+        return expanded_rows
+
     def _company_pair(self, user_id, pol_id, pod_id, carrier_ids, query):
         def fetch_rows(valid_from, valid_to):
             payload = build_company_rate_request(user_id, pol_id, pod_id, carrier_ids, valid_from, valid_to)
-            rows = []
+            rows, page_fingerprints = [], set()
             for page in range(COMPANY_RATE_MAX_PAGES):
                 if page:
                     payload['body']['model']['page'] = page
                 data = self._post(payload)
                 if not isinstance(data, dict) or not isinstance(data.get('content'), list):
                     raise ValueError('公司运价响应格式不正确')
-                rows.extend(data['content'])
-                if data.get('isLast') is not False:
+                content = data['content']
+                fingerprint = tuple(str(item.get('id') or item.get('product_id') or '') for item in content)
+                if page and fingerprint and fingerprint in page_fingerprints:
+                    raise ValueError('公司运价分页重复返回同一页')
+                page_fingerprints.add(fingerprint)
+                rows.extend(content)
+                is_last = data.get('isLast')
+                if is_last is True or str(is_last).strip().lower() in ('1', 'true', 'yes'):
+                    return rows
+                try:
+                    total_page = int(data.get('totalPage') or 0)
+                except (TypeError, ValueError):
+                    total_page = 0
+                if total_page and page + 1 >= total_page:
+                    return rows
+                if not content:
+                    return rows
+                if is_last is None and not total_page:
                     return rows
             raise ValueError('公司运价分页未完成')
 
-        rows = fetch_rows(query.get('valid_from'), query.get('valid_to'))
+        rows = normalize_company_rate_items(fetch_rows(query.get('valid_from'), query.get('valid_to')))
+        reference_rows = [dict(row) for row in rows]  # 展开前保留同组产品的有效期货引用，避免展开后丢兄弟产品
+        rows = self._expand_company_rows(user_id, pol_id, pod_id, rows)
+        rows = self._drop_expired_company_rows(rows, query)
         if query.get('valid_to') is not None:
             return rows
-        # The list endpoint collapses schedules; retrieve referenced products using their source dates.
-        expected = {str(x['product_id']) for row in rows for x in row.get('schedule_list') or []
-                    if isinstance(x, dict) and x.get('product_id') is not None}
+        # The list endpoint collapses schedules; fetch each referenced product directly and use date lookup only as fallback.
+        expected = set()
+        for row in rows + reference_rows:
+            own = str(row.get('product_id'))
+            # 代表行自身不算“被引用的兄弟产品”：它被展开替换后就该消失，不能再回查成一条重复条目。
+            expected.update(str(value.get('product_id')) for value in row.get('schedule_list') or []
+                            if isinstance(value, dict) and value.get('product_id') is not None
+                            and str(value.get('product_id')) != own)
+            expected.update(str(value.get('productId')) for value in row.get('comments_list') or []
+                            if isinstance(value, dict) and value.get('productId') is not None
+                            and str(value.get('productId')) != own)
         present = {str(row.get('product_id')) for row in rows}
-        dates = dict.fromkeys(note['validFrom'] for row in rows for note in row.get('comments_list') or []
+        dates = dict.fromkeys(note['validFrom'] for row in rows + reference_rows for note in row.get('comments_list') or []
                               if isinstance(note, dict) and str(note.get('productId')) in expected - present
                               and isinstance(note.get('validFrom'), (int, float)) and note['validFrom'] > 0)
         seen = {str(row.get('id') or row.get('product_id')) for row in rows}
         associated_unpriced = set()
+        expired_products = set()
+        detail_queries = 0
+        for product_id in sorted(expected - present):
+            if detail_queries >= COMPANY_RATE_MAX_DETAIL_QUERIES:
+                break
+            try:
+                payload = build_company_rate_request(user_id, pol_id, pod_id, carrier_ids,
+                                                     product_id=product_id)
+                data = self._post(payload)
+                details = normalize_company_rate_items(data.get('content')) if isinstance(data, dict) and isinstance(data.get('content'), list) else None
+                if not isinstance(details, list):
+                    raise ValueError('公司运价响应格式不正确')
+            except ValueError:
+                continue  # Preserve known prices; uncovered products remain explicit.
+            detail_queries += 1
+            for item in details:
+                product = str(item.get('product_id'))
+                identity = str(item.get('id') or item.get('product_id'))
+                if product != product_id or identity in seen:
+                    continue
+                has_price = any(isinstance(price, dict) and price.get('show_price') not in (None, '')
+                                for price in item.get('product_price') or [])
+                if has_price:
+                    if self._duplicate_company_row(rows, item):
+                        present.add(product)  # 同一报价的另一个渠道标记，不重复上架
+                    else:
+                        rows.append(item)
+                        seen.add(identity)
+                        present.add(product)
+                else:
+                    associated_unpriced.add(product)
+                break
         for index, date in enumerate(dates):
-            if index >= COMPANY_RATE_MAX_DETAIL_QUERIES or not expected - present:
+            if detail_queries >= COMPANY_RATE_MAX_DETAIL_QUERIES or not expected - present:
                 break
             try:
                 details = fetch_rows(date, date + COMPANY_RATE_DAY_MILLISECONDS - 1)
             except ValueError:
                 continue  # Preserve known prices; uncovered products remain explicit.
+            detail_queries += 1
             for item in details:
                 product = str(item.get('product_id'))
                 identity = str(item.get('id') or item.get('product_id'))
                 if (query.get('valid_from') is not None
                         and isinstance(item.get('valid_to'), (int, float))
                         and item['valid_to'] < query['valid_from']):
+                    expired_products.add(product)
                     continue  # A date probe must not reintroduce expired quotes.
                 if any(isinstance(price, dict) and price.get('show_price') not in (None, '')
                        for price in item.get('product_price') or []):
@@ -389,23 +541,59 @@ class CompanyRateRuntime:
                                    if isinstance(note, dict) and note.get('productId') is not None)
                     associated_unpriced.update((related & expected) - present)
                 if product in expected and identity not in seen:
+                    if self._duplicate_company_row(rows, item):
+                        present.add(product)
+                        continue
                     rows.append(item)
                     seen.add(identity)
                     present.add(product)
         unresolved_associations = associated_unpriced - present
         missing_products = expected - present - unresolved_associations
+        for parent in list(rows):
+            linked_ids = {
+                str(value.get('product_id')) for value in parent.get('schedule_list') or []
+                if isinstance(value, dict) and value.get('product_id') is not None
+            }
+            linked_ids.update(
+                str(value.get('productId')) for value in parent.get('comments_list') or []
+                if isinstance(value, dict) and value.get('productId') is not None
+            )
+            comments = {
+                str(value.get('productId')): value for value in parent.get('comments_list') or []
+                if isinstance(value, dict) and value.get('productId') is not None
+            }
+            for child_id in sorted(linked_ids - present - expired_products):
+                child = copy.deepcopy(parent)
+                child['id'] = f"{parent.get('id') or parent.get('product_id')}:variant:{child_id}"
+                child['product_id'] = int(child_id) if child_id.isdigit() else child_id
+                child['product_price'] = []
+                child['schedule_list'] = [{'product_id': child['product_id']}]
+                child['comments_list'] = [comments[child_id]] if child_id in comments else []
+                child['_company_price_unavailable'] = True
+                child['_company_parent_product_id'] = parent.get('product_id')
+                if child_id in comments:
+                    note = comments[child_id]
+                    for source, target in (('validFrom', 'valid_from'), ('validTo', 'valid_to')):
+                        if isinstance(note.get(source), (int, float)) and note[source] > 0:
+                            child[target] = note[source]
+                rows.append(child)
+                present.add(child_id)
+        missing_products = expected - present
         if rows and unresolved_associations:
             rows[0] = {**rows[0], '_company_associated_unpriced_products': sorted(unresolved_associations)}
         if rows and missing_products:
             rows[0] = {**rows[0], '_company_missing_products': sorted(missing_products)}
-        return rows
+        return normalize_company_rate_items(rows)
 
     def _realtime_pair(self, user_id, pol_id, pod_id, carrier_ids, query):
         if not carrier_ids:
             raise ValueError("实时价格须选择船司")
         container_id = query.get("container_id")
+        valid_from = query.get("valid_from")
+        if valid_from in (None, "", 0):
+            valid_from = self.now() * 1000  # 公司实时接口要求有效期起，未选 ETD 时按今天起算
         created = self._post(build_realtime_create_request(
-            user_id, pol_id, pod_id, carrier_ids, [container_id], query.get("valid_from"),
+            user_id, pol_id, pod_id, carrier_ids, [container_id], valid_from,
             query.get("valid_to"), query.get("weight")
         ))
         tasks = created.get("task") if isinstance(created, dict) else None

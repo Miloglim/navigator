@@ -3,15 +3,16 @@ const vm = require('vm');
 const assert = require('assert');
 
 const source = fs.readFileSync('web/index.html', 'utf8');
-assert(/#view-sales \.feedback-confirm-dialog \{ position:fixed; inset:0;[^}]*margin:auto;/.test(source));
 assert(/#view-sales \.feedback-old \{ position:relative; display:inline-block; width:fit-content; max-width:100%;/.test(source));
+assert(/#view-sales \.feedback-price \{[^}]*align-items:center/.test(source),'revised prices align with centered price columns');
 const helpers = source.slice(source.indexOf('const FEEDBACK_FIELDS ='), source.indexOf('function salesFlatDetailHtml('));
-const cabinet = source.slice(source.indexOf('function isEuroBeirutQuote('), source.indexOf('function addOverflowTitles('));
+const cabinet = source.slice(source.indexOf('function currencyCode('), source.indexOf('function addOverflowTitles('));
 const context = {
   S: {auth: {user_id: 'usr_a', role: 'sales'}},
   esc: value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
   jsArg: value => JSON.stringify(value).replace(/"/g, '&quot;'),
   displayMinuteTime: value => value,
+  isAdminRole: () => false,
   document: {addEventListener() {}, getElementById() { return null; }},
   window: {addEventListener() {}},
   clearTimeout() {},
@@ -46,21 +47,32 @@ assert(context.foldCabCell({pod:'Beirut',cab:{'20GP':3250},cab_entry_id:{'20GP':
 assert(!context.foldCabCell({pod:'Beirut',cab:{'20GP':3250}},'20GP').includes('$3250'));
 assert(source.includes('function editFeedbackTarget(target)'));
 assert(source.includes('decorateFeedbackTargets(state,occupied,result.data.feedback)'));
-assert(source.includes('function addFeedbackField(field)'));
-assert(source.includes('state.missingFields=FEEDBACK_FIELDS'));
+assert(!source.includes('function addFeedbackField(field)'),'direct edit mode does not add fields through a secondary form');
 assert(!source.includes('class="feedback-editor-grid"'));
 assert(!source.includes('feedback-extra-fields'));
-assert(source.includes('data-feedback-field="free_days"'));
+assert(source.includes("'validity_raw','free_days'"),'free time remains registered as an editable feedback field');
 const flatDetail = source.slice(source.indexOf('function salesFlatDetailHtml('), source.indexOf('function renderSalesTable('));
 const rateDetail = source.slice(source.indexOf('function detailRow('), source.indexOf('function rowByDid('));
-assert(flatDetail.includes('${extraFields}<div class="sales-detail-section detail-grid">'));
+assert(flatDetail.includes("${extraFields}${salesTransferTermsCard('space',r,rows)}"),'flat detail keeps feedback fields and transfer terms');
 assert(!flatDetail.includes('feedbackSectionHtml'));
-assert(rateDetail.includes('<div class="sales-detail"><div class="feedback-editor-host"></div>'));
-assert(rateDetail.includes("+extraBlock+termsBlock"));
+assert(rateDetail.includes('<div class="feedback-editor-host"></div>'),'rate detail keeps the inline feedback editor host');
+assert(rateDetail.includes("+termsBlock+rawBlock+srcBlock+filesBlock+imgBlock+remarkBlock"),'rate detail keeps feedback and all existing detail sections');
 assert(!rateDetail.includes('feedbackSectionHtml'));
 assert(!source.includes('function feedbackSectionHtml('));
 assert(source.slice(source.indexOf('function quoteRow('),source.indexOf('function detailRow(')).includes("' '+FEEDBACK_DOT_HTML"));
 assert(source.includes('sales-feedback-button') && source.includes('openRateFeedback(this') && source.includes('openSpaceFeedback(this'));
+assert(source.includes('aria-label="修改订正"') && source.includes('<span>修改</span><span>订正</span>'),'feedback entry is a two-line clear action label');
+assert(source.includes('background:#fff4df') && source.includes('background:#eaf7ed'),'feedback entry switches from amber to pale green');
+assert(source.includes('sales-feedback-cancel') && source.includes('function cancelItemFeedback()'),'editing exposes an explicit discard-and-exit action');
+assert(source.includes("if (!Object.keys(draft.changes).length) {closeFeedbackEditor();toast('已退出修改订正');return;}"),'confirm without edits exits the editor');
+assert(source.includes("const FEEDBACK_DATE_FIELDS = new Set(['valid_from','valid_to']);"),'validity dates are available in correction mode');
+assert(source.includes("const inputType=FEEDBACK_DATE_FIELDS.has(field)?'date':'text';"),'validity corrections use native date inputs');
+assert(source.includes("item('有效期起',r.valid_from||'—','valid_from')")&&source.includes("item('有效期止',r.valid_to||'—','valid_to')"),'published rate and space details expose editable validity endpoints');
+const feedbackHoverRule=(source.match(/#view-sales \.sales-feedback-button:hover[^}]*}/)||[''])[0];
+assert(feedbackHoverRule&&!/background|border/.test(feedbackHoverRule),'feedback hover may restore opacity without replacing the amber identity');
+assert(!source.includes('sales-feedback-button { opacity:0'),'feedback entry is always visible instead of hover-only');
+assert(!source.includes('修订草稿') && !source.includes('修改依据') && !source.includes('showFeedbackConfirmation'),'sales review must not ask for a written reason or a second confirmation');
+assert(source.includes('feedback-guide-pulse') && source.includes('pulseFeedbackTargets(state)'),'editable fields receive the one-shot guidance highlight');
 assert(!source.includes('>反馈</button>'));
 let popover;
 context.document.body = {appendChild(element) { popover=element; }};
@@ -91,66 +103,62 @@ assert(context.feedbackExtraFieldsHtml({entry_id:'sp_1',feedback:[{id:'fbc_valid
   old_value:'本周',suggested_value:'下周'}]},[['舱位','sp_1']],['pol','pod'],[]).includes('data-feedback-id="fbc_valid"'));
 assert(source.includes("event.target.closest('input,button,a,.feedback-anchor')"));
 
-const confirmation = source.slice(source.indexOf('function showFeedbackConfirmation()'), source.indexOf('async function refreshFeedbackView('));
-let closed = 0;
-let toasted = 0;
-let modalOpened = 0;
-let noteFocused = 0;
-let noteScrolled = 0;
-const confirmHost = {innerHTML: '', showModal() { modalOpened += 1; }};
-const noteError = {hidden: true};
-const noteInput = {setAttribute(name,value) { this[name]=value; }, focus() { noteFocused += 1; },
-  scrollIntoView() { noteScrolled += 1; }};
-const confirmContext = {
-  activeFeedbackEditor: {host: {querySelector: selector =>
-    selector === '#feedback-note' ? noteInput : selector === '#feedback-note-error' ? noteError : confirmHost}},
-  feedbackDraft: () => ({changes: {}, expected: {}, note: ''}),
-  closeFeedbackEditor: () => { closed += 1; },
-  toast: () => { toasted += 1; },
-  esc: value => String(value),
-  FEEDBACK_LABELS: {price_usd: '价格 USD'},
-};
-vm.createContext(confirmContext);
-vm.runInContext(confirmation, confirmContext);
-confirmContext.showFeedbackConfirmation();
-assert.strictEqual(closed, 1);
-assert.strictEqual(toasted, 0);
-assert.strictEqual(modalOpened, 0);
-confirmContext.feedbackDraft = () => ({changes: {price_usd: '2550'}, expected: {price_usd: '2650'}, note: ''});
-confirmContext.showFeedbackConfirmation();
-assert.strictEqual(noteInput['aria-invalid'], 'true');
-assert.strictEqual(noteFocused, 1);
-assert.strictEqual(noteScrolled, 1);
-assert.strictEqual(noteError.hidden, false);
-assert.strictEqual(toasted, 0);
-assert.strictEqual(modalOpened, 0);
-confirmContext.feedbackDraft = () => ({changes: {price_usd: '2550'}, expected: {price_usd: '2650'}, note: '客户确认'});
-confirmContext.showFeedbackConfirmation();
-assert.strictEqual(closed, 1);
-assert.strictEqual(modalOpened, 1);
-assert(confirmHost.innerHTML.includes('class="btn-submit" onclick="submitItemFeedback()"'));
-assert(source.includes("querySelector('.feedback-confirm-dialog .btn-submit')"));
+const submitSource = source.slice(source.indexOf('function feedbackDraft()'), source.indexOf('async function dismissItemFeedback('));
+const posts = [], interactions = [], toasts = [];
+let closedCount = 0;
+const submitState = {button:{disabled:false,isConnected:true},host:{isConnected:true,closest:()=>null},
+  entryId:'frt_1',item:{price_usd:'2650'},changes:{price_usd:'2550'},saving:false,did:'did-1'};
+const submitCtx = vm.createContext({
+  activeFeedbackEditor:submitState,
+  postJSON:async(path,body)=>{posts.push([path,body]);return {ok:true};},
+  enqueueInteraction:event=>interactions.push(event),
+  closeFeedbackEditor:()=>{closedCount++;},
+  toast:(message,type)=>toasts.push([message,type]),
+  refreshFeedbackView:async()=>{},
+  salesLoad:async()=>{},
+  document:{querySelector:()=>null},
+});
+vm.runInContext(submitSource,submitCtx);
+(async()=>{
+  await submitCtx.submitItemFeedback();
+  assert.equal(posts[0][0],'/api/item-feedback');
+  assert.equal(posts[0][1].note,undefined,'sales submission no longer sends a reason');
+  assert.deepEqual(JSON.parse(JSON.stringify(posts[0][1].changes)),{price_usd:'2550'});
+  assert.equal(interactions.at(-1).action,'submit','successful correction is written to user behavior records');
+  assert.equal(closedCount,1,'successful correction exits edit mode immediately');
+  assert.deepEqual(toasts.at(-1),['修改订正已提交','success']);
+  submitState.changes={};submitState.saving=false;
+  await submitCtx.submitItemFeedback();
+  assert.equal(posts.length,1,'an unchanged editor does not submit an empty correction');
+  assert.equal(closedCount,2,'confirm without edits exits instead of trapping the user');
+  assert.deepEqual(toasts.at(-1),['已退出修改订正',undefined]);
+})().catch(error=>{console.error(error);process.exitCode=1;});
 
 const buttonState = source.slice(source.indexOf('function setFeedbackButtonState('), source.indexOf('async function startFeedbackEditor('));
-const icon = {innerHTML: ''};
-const button = {isConnected: true, dataset: {}, title: '', labels: {},
-  setAttribute(name,value) { this.labels[name]=value; }, querySelector() { return icon; }};
+const label = {innerHTML: ''};
+const cancel = {hidden:true};
+const button = {isConnected: true, dataset: {}, title: '', labels: {}, parentElement:{querySelector:()=>cancel},
+  setAttribute(name,value) { this.labels[name]=value; }, querySelector() { return label; }};
 const iconContext = {};
 vm.createContext(iconContext);
 vm.runInContext(buttonState, iconContext);
 iconContext.setFeedbackButtonState(button,true);
 assert.strictEqual(button.dataset.editing, '1');
-assert.strictEqual(button.labels['aria-label'], '确认修订');
-assert.strictEqual(icon.innerHTML, '&#10003;');
+assert.strictEqual(button.labels['aria-label'], '确定保存');
+assert.strictEqual(label.innerHTML, '<span>确定</span><span>保存</span>');
+assert.strictEqual(cancel.hidden, true,'unchanged edit mode hides the redundant discard control');
+iconContext.setFeedbackButtonState(button,true,true);
+assert.strictEqual(cancel.hidden, false,'dirty edit mode exposes discard-and-exit');
 iconContext.setFeedbackButtonState(button,false);
 assert.strictEqual(button.dataset.editing, '0');
-assert.strictEqual(button.labels['aria-label'], '编辑反馈');
-assert.strictEqual(icon.innerHTML, '&#9998;');
+assert.strictEqual(button.labels['aria-label'], '修改订正');
+assert.strictEqual(label.innerHTML, '<span>修改</span><span>订正</span>');
+assert.strictEqual(cancel.hidden, true);
 const dismissed = [];
 context.dismissItemFeedback = async (submissionId,action) => dismissed.push([submissionId,action]);
 const withdrawButton = {dataset:{submissionId:'fb_1',feedbackAction:'withdraw'},disabled:false,isConnected:true};
 popover.listeners.click({target:{closest:()=>withdrawButton}}).then(() => {
   assert.deepStrictEqual(dismissed,[['fb_1','withdraw']]);
   assert.strictEqual(withdrawButton.disabled,false);
-  console.log('PASS: feedback popover actions, price overlay, permissions, and confirmation flow');
+  console.log('PASS: direct correction flow, guided field highlight, popover actions, and permissions');
 }).catch(error => { console.error(error); process.exitCode=1; });

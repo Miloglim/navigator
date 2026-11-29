@@ -10,7 +10,7 @@ const {chromium} = require('playwright');
     await page.route('http://127.0.0.1:8795/',route=>route.fulfill({contentType:'text/html',body:fs.readFileSync('web/index.html','utf8')}));
     await page.goto('http://127.0.0.1:8795/',{waitUntil:'networkidle'});
     await page.evaluate(()=>{
-      S.auth={user_id:'quote-tab-state-fixture',role:'sales',views:['sales']};
+      S.auth={user_id:'quote-tab-state-fixture',role:'sales',views:['sales']};S.features={mail_composer:true};
       S.role='sales';
       applyAccountAccess();
       $('auth-modal').hidden=true;
@@ -64,7 +64,7 @@ const {chromium} = require('playwright');
     await tab.screenshot({path:'.work/quote-tab-state-10.png'});
     await page.reload({waitUntil:'networkidle'});
     await page.evaluate(()=>{
-      S.auth={user_id:'quote-tab-state-fixture',role:'sales',views:['sales']};
+      S.auth={user_id:'quote-tab-state-fixture',role:'sales',views:['sales']};S.features={mail_composer:true};
       S.role='sales';
       applyAccountAccess();
       $('auth-modal').hidden=true;

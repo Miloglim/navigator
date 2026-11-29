@@ -15,7 +15,13 @@ from ops import account_growth
 from core.growth_contracts import (GROWTH_APPROVAL_EVENT, GROWTH_APPROVAL_POINTS,
                                    GROWTH_CORRECTION_EVENT, GROWTH_CORRECTION_POINTS,
                                    GROWTH_DAILY_ACTIVITY_POINTS,
+                                   GROWTH_DETAIL_EVENT, GROWTH_DETAIL_POINTS,
+                                   GROWTH_DING_EVENT, GROWTH_DING_POINTS,
+                                   GROWTH_GROUP_APPROVAL_EVENT, GROWTH_GROUP_APPROVAL_POINTS,
+                                   GROWTH_GOVERNANCE_EVENT, GROWTH_GOVERNANCE_POINTS,
                                    GROWTH_REVIEW_EVENT,GROWTH_RESET_EVENT,
+                                   GROWTH_REALTIME_POINTS, GROWTH_TUTORIAL_POINTS,
+                                   GROWTH_SEARCH_EVENT, GROWTH_SEARCH_POINTS,
                                    GROWTH_SYNC_TABLE)
 from services.account_growth import GROWTH_XP_PER_CYCLE, map_legacy_xp, summary
 from transport.access_rules import authorize
@@ -77,13 +83,13 @@ def verify_growth(case, connect):
             with ThreadPoolExecutor(max_workers=5) as executor:
                 responses = list(executor.map(lambda _: call('/api/account/growth/search', {}, cookie), range(5)))
             case.assertEqual([status for status, _, _ in responses], [200] * 5)
-            case.assertEqual(sum(int(result['data']['awarded']) for _, result, _ in responses), 1)
+            case.assertEqual(sum(int(result['data']['awarded']) for _, result, _ in responses), 3)
             case.assertEqual(call('/api/account/growth', cookie=cookie)[1]['data']['summary']['total_xp'], 18)
             case.assertEqual(call('/api/account/growth', cookie=other)[1]['data']['summary']['total_xp'], 0)
             case.assertEqual(call('/api/account/growth/search', {}, cookie)[1]['data']['awarded'], False)
             connection = connect()
             try:
-                case.assertEqual(connection.execute('SELECT COUNT(*) FROM account_experience_events').fetchone()[0], 1)
+                case.assertEqual(connection.execute('SELECT COUNT(*) FROM account_experience_events').fetchone()[0], 3)
                 case.assertEqual(connection.execute("SELECT role FROM operators WHERE name='growth-sales'").fetchone()[0], 'sales')
             finally:
                 connection.close()
@@ -94,33 +100,33 @@ def verify_growth(case, connect):
 
 
 class GrowthTests(unittest.TestCase):
-    def test_reset_debit_does_not_reopen_daily_allowance(self):
+    def test_reset_debit_is_visible_without_reopening_total(self):
         with tempfile.TemporaryDirectory() as directory:
             connection = manualdb.connect(Path(directory) / 'growth.db')
             try:
                 connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_reset','reset','admin',1)")
                 stamp = '2026-10-09T09:00:00+08:00'
-                account_growth._record(connection,'usr_reset',GROWTH_REVIEW_EVENT,'2026-10-09',18,stamp)
+                account_growth._record(connection,'usr_reset',GROWTH_SEARCH_EVENT,'2026-10-09:1',GROWTH_SEARCH_POINTS,stamp)
                 connection.execute(
                     'INSERT INTO account_experience_events(event_id,user_id,event_type,subject_key,points,rule_version,created_at) VALUES(?,?,?,?,?,?,?)',
-                    ('xp_reset','usr_reset',GROWTH_RESET_EVENT,'reset',18,2,stamp))
+                    ('xp_reset','usr_reset',GROWTH_RESET_EVENT,'reset',GROWTH_SEARCH_POINTS,2,stamp))
                 state = account_growth._read(connection,'usr_reset','2026-10-09',10,0)
                 self.assertEqual(state['summary']['total_xp'],0)
-                self.assertEqual(state['today_xp'],18)
-                result = account_growth._record(connection,'usr_reset','other_daily_activity','2026-10-09',18,stamp)
-                self.assertEqual(result['points'],12)
-                self.assertEqual(account_growth._read(connection,'usr_reset','2026-10-09',10,0)['today_xp'],30)
+                self.assertEqual(state['today_xp'],GROWTH_SEARCH_POINTS)
+                result = account_growth._record(connection,'usr_reset',GROWTH_DETAIL_EVENT,'detail:1',1,stamp)
+                self.assertEqual(result['points'],1)
+                self.assertEqual(account_growth._read(connection,'usr_reset','2026-10-09',10,0)['today_xp'],7)
             finally:
                 connection.close()
 
     def test_projection_and_day_rollover(self):
-        self.assertEqual(GROWTH_XP_PER_CYCLE, 1026)
-        self.assertEqual(summary(11, False)['level'], 1)
-        self.assertEqual(summary(12, True)['level'], 2)
+        self.assertEqual(GROWTH_XP_PER_CYCLE, 960)
+        self.assertEqual(summary(79, False)['level'], 1)
+        self.assertEqual(summary(80, True)['level'], 2)
         self.assertEqual(summary(GROWTH_XP_PER_CYCLE, False)['cycle'], 2)
         self.assertEqual(summary(GROWTH_XP_PER_CYCLE, False)['level'], 1)
         legacy_admin = summary(map_legacy_xp(3930), False)
-        self.assertEqual((legacy_admin['cycle'], legacy_admin['level']), (8, 44))
+        self.assertEqual((legacy_admin['cycle'], legacy_admin['level']), (33, 10))
         with tempfile.TemporaryDirectory() as directory:
             connect = lambda: manualdb.connect(Path(directory) / 'growth.db')
             c = connect()
@@ -131,31 +137,35 @@ class GrowthTests(unittest.TestCase):
                 c.close()
             session = {'user_id': 'usr_growth'}
             self.assertTrue(account_growth.award_search(connect, session, {}, lambda: '2026-09-30')['data']['awarded'])
+            self.assertTrue(account_growth.award_search(connect, session, {}, lambda: '2026-09-30')['data']['awarded'])
+            self.assertTrue(account_growth.award_search(connect, session, {}, lambda: '2026-09-30')['data']['awarded'])
             self.assertFalse(account_growth.award_search(connect, session, {}, lambda: '2026-09-30')['data']['awarded'])
             self.assertTrue(account_growth.award_search(connect, session, {}, lambda: '2026-10-01')['data']['awarded'])
-            self.assertEqual(account_growth.read(connect, session, {}, lambda: '2026-10-01')['data']['summary']['total_xp'], 36)
+            self.assertEqual(account_growth.read(connect, session, {}, lambda: '2026-10-01')['data']['summary']['total_xp'], 24)
 
-    def test_verified_work_is_idempotent_and_daily_capped(self):
+    def test_single_approval_award_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             connect = lambda: manualdb.connect(Path(directory) / 'growth.db')
             connection = connect()
             try:
                 connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_growth','growth','operator',1)")
-                first = account_growth.award_business_activity(connection, 'usr_growth', GROWTH_REVIEW_EVENT, [
-                    (GROWTH_APPROVAL_EVENT, 'pending:1', GROWTH_APPROVAL_POINTS),
-                    (GROWTH_CORRECTION_EVENT, 'pending:2', GROWTH_CORRECTION_POINTS),
-                ], '2026-09-30T09:00:00+08:00')
-                self.assertEqual(first['awarded_points'], 26)
-                self.assertTrue(first['level_up'])
-                second = account_growth.award_business_activity(connection, 'usr_growth', GROWTH_REVIEW_EVENT, [
-                    (GROWTH_APPROVAL_EVENT, 'pending:1', GROWTH_APPROVAL_POINTS),
-                    (GROWTH_CORRECTION_EVENT, 'pending:3', GROWTH_CORRECTION_POINTS),
-                ], '2026-09-30T10:00:00+08:00')
-                self.assertEqual(second['awarded_points'], 6)
-                self.assertEqual(second['today_xp'], 32)
-                self.assertEqual(second['daily_cap'], 30)
+                first = account_growth.award_event(connection, 'usr_growth', GROWTH_APPROVAL_EVENT,
+                                                   'pending:1', GROWTH_APPROVAL_POINTS,
+                                                   '2026-09-30T09:00:00+08:00')
+                self.assertEqual(first['awarded_points'], GROWTH_APPROVAL_POINTS)
+                second = account_growth.award_event(connection, 'usr_growth', GROWTH_APPROVAL_EVENT,
+                                                    'pending:1', GROWTH_APPROVAL_POINTS,
+                                                    '2026-09-30T10:00:00+08:00')
+                self.assertEqual(second['awarded_points'], 0)
+                third = account_growth.award_event(connection, 'usr_growth', GROWTH_APPROVAL_EVENT,
+                                                   'pending:2', GROWTH_APPROVAL_POINTS,
+                                                   '2026-09-30T11:00:00+08:00')
+                self.assertEqual(third['awarded_points'], GROWTH_APPROVAL_POINTS)
+                self.assertEqual(third['today_xp'], GROWTH_APPROVAL_POINTS * 2)
+                self.assertIsNone(third['daily_cap'])
                 self.assertEqual(connection.execute(
-                    'SELECT SUM(points) FROM account_experience_events WHERE user_id=?', ('usr_growth',)).fetchone()[0], 32)
+                    'SELECT SUM(points) FROM account_experience_events WHERE user_id=?', ('usr_growth',)).fetchone()[0],
+                    GROWTH_APPROVAL_POINTS * 2)
             finally:
                 connection.close()
 
@@ -164,42 +174,40 @@ class GrowthTests(unittest.TestCase):
             connection = manualdb.connect(Path(directory) / 'growth.db')
             try:
                 connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_sync','sync','sales',1)")
-                account_growth.award_business_activity(
-                    connection, 'usr_sync', GROWTH_REVIEW_EVENT,
-                    [(GROWTH_APPROVAL_EVENT, 'pending:sync', GROWTH_APPROVAL_POINTS)],
-                    '2026-09-30T09:00:00+08:00')
+                account_growth.award_event(connection, 'usr_sync', GROWTH_APPROVAL_EVENT,
+                                           'pending:sync', GROWTH_APPROVAL_POINTS,
+                                           '2026-09-30T09:00:00+08:00')
                 pending = connection.execute(
                     f"SELECT event_id,status,attempts FROM {GROWTH_SYNC_TABLE}").fetchall()
-                self.assertEqual(len(pending), 2)
+                self.assertEqual(len(pending), 1)
                 self.assertTrue(all(row['status'] == 'pending' and row['attempts'] == 0 for row in pending))
                 with patch.object(account_growth.center_auth, 'record_growth_event', return_value={'awarded': True}):
-                    self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_sync'), 2)
+                    self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_sync'), 1)
                 sent = connection.execute(
                     f"SELECT status,attempts,sent_at FROM {GROWTH_SYNC_TABLE} ORDER BY event_id").fetchall()
                 self.assertTrue(all(row['status'] == 'sent' and row['attempts'] == 1 and row['sent_at'] for row in sent))
             finally:
                 connection.close()
 
-    def test_bulk_uncapped_approval_events_are_batched_and_idempotent(self):
+    def test_group_approval_award_is_aggregated_and_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             connection = manualdb.connect(Path(directory) / 'growth.db')
             try:
                 connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_bulk','bulk','operator',1)")
-                subjects = [(GROWTH_APPROVAL_EVENT, f'pending:{index}', GROWTH_APPROVAL_POINTS)
-                            for index in range(250)]
-                first = account_growth.award_business_activity(
-                    connection, 'usr_bulk', GROWTH_REVIEW_EVENT, subjects,
+                points = 250 * GROWTH_GROUP_APPROVAL_POINTS
+                first = account_growth.award_event(
+                    connection, 'usr_bulk', GROWTH_GROUP_APPROVAL_EVENT, 'batch:1', points,
                     '2026-09-30T09:00:00+08:00')
-                expected = GROWTH_DAILY_ACTIVITY_POINTS + 250 * GROWTH_APPROVAL_POINTS
+                expected = 250 * GROWTH_GROUP_APPROVAL_POINTS
                 self.assertEqual(first['awarded_points'], expected)
-                second = account_growth.award_business_activity(
-                    connection, 'usr_bulk', GROWTH_REVIEW_EVENT, subjects,
+                second = account_growth.award_event(
+                    connection, 'usr_bulk', GROWTH_GROUP_APPROVAL_EVENT, 'batch:1', points,
                     '2026-09-30T10:00:00+08:00')
                 self.assertEqual(second['awarded_points'], 0)
                 count = connection.execute(
                     'SELECT COUNT(*) FROM account_experience_events WHERE user_id=?',
                     ('usr_bulk',)).fetchone()[0]
-                self.assertEqual(count, 251)
+                self.assertEqual(count, 1)
             finally:
                 connection.close()
 
@@ -208,18 +216,114 @@ class GrowthTests(unittest.TestCase):
             connection = manualdb.connect(Path(directory) / 'growth.db')
             try:
                 connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_sync_fail','sync','sales',1)")
-                account_growth.award_business_activity(
-                    connection, 'usr_sync_fail', GROWTH_REVIEW_EVENT,
-                    [(GROWTH_APPROVAL_EVENT, 'pending:fail', GROWTH_APPROVAL_POINTS)],
-                    '2026-09-30T09:00:00+08:00')
+                account_growth.award_event(connection, 'usr_sync_fail', GROWTH_APPROVAL_EVENT,
+                                           'pending:fail', GROWTH_APPROVAL_POINTS,
+                                           '2026-09-30T09:00:00+08:00')
                 with patch.object(account_growth.center_auth, 'record_growth_event',
                                   side_effect=account_growth.center_auth.CenterAuthError('offline')):
                     self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_sync_fail'), 0)
                 pending = connection.execute(
                     f"SELECT status,attempts,last_error FROM {GROWTH_SYNC_TABLE} ORDER BY event_id").fetchall()
                 self.assertTrue(all(row['status'] == 'pending' for row in pending))
-                self.assertEqual(sorted(row['attempts'] for row in pending), [0, 1])
+                self.assertEqual([row['attempts'] for row in pending], [1])
                 self.assertEqual([row['last_error'] for row in pending if row['attempts'] == 1], ['offline'])
+            finally:
+                connection.close()
+
+    def test_interaction_awards_cap_details_and_dedupe_ding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            connection = manualdb.connect(Path(directory) / 'growth.db')
+            try:
+                connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_ix','ix','sales',1)")
+                events = [{'event_type':'ui_click','client_event_id':f'ix:{i}','component':'sales_rate_detail',
+                           'action':'open','metadata':{}} for i in range(35)]
+                events.append({'event_type':'ui_click','client_event_id':'ix:ding','component':'sales_missing_rate',
+                               'action':'report_missing_rate','metadata':{'query_id':'query-1'}})
+                events.append({'event_type':'ui_click','client_event_id':'ix:realtime','component':'sales_realtime_query',
+                               'action':'submit','metadata':{}})
+                events.append({'event_type':'ui_click','client_event_id':'ix:tutorial','component':'tutorial',
+                               'action':'complete','metadata':{}})
+                first = account_growth.award_interactions(connection, {'_actor_id':'usr_ix','events':events},
+                                                          '2026-09-30T09:00:00+08:00')
+                self.assertEqual(first['awarded_points'], 30 * GROWTH_DETAIL_POINTS + GROWTH_DING_POINTS
+                                 + GROWTH_REALTIME_POINTS + GROWTH_TUTORIAL_POINTS)
+                second = account_growth.award_interactions(connection, {'_actor_id':'usr_ix','events':events},
+                                                           '2026-09-30T10:00:00+08:00')
+                self.assertEqual(second['awarded_points'], 0)
+                self.assertEqual(connection.execute(
+                    'SELECT COUNT(*) FROM account_experience_events WHERE user_id=? AND event_type=?',
+                    ('usr_ix', GROWTH_DETAIL_EVENT)).fetchone()[0], 30)
+                self.assertEqual(connection.execute(
+                    'SELECT COUNT(*) FROM account_experience_events WHERE user_id=? AND event_type=?',
+                    ('usr_ix', GROWTH_DING_EVENT)).fetchone()[0], 1)
+            finally:
+                connection.close()
+
+    def test_admin_debug_bypasses_search_and_detail_daily_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'growth-admin-debug.db'
+            connection = manualdb.connect(path)
+            try:
+                connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_admin_debug','admin-debug','admin',1)")
+                events = [{'event_type':'ui_click','client_event_id':f'admin:{i}','component':'sales_rate_detail',
+                           'action':'open','metadata':{}} for i in range(35)]
+                detail_award = account_growth.award_interactions(
+                    connection, {'_actor_id':'usr_admin_debug','events':events},
+                    '2026-09-30T09:00:00+08:00')
+                self.assertEqual(detail_award['awarded_points'], 35 * GROWTH_DETAIL_POINTS)
+            finally:
+                connection.close()
+            connect = lambda: manualdb.connect(path)
+            for expected in (6, 12, 18, 24):
+                result = account_growth.award_search(
+                    connect, {'user_id':'usr_admin_debug'}, {}, today=lambda: '2026-09-30')
+                self.assertTrue(result['data']['awarded'])
+                self.assertEqual(result['data']['summary']['total_xp'], expected + 35 * GROWTH_DETAIL_POINTS)
+
+    def test_center_sync_caps_legacy_points_and_skips_poison_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            connection = manualdb.connect(Path(directory) / 'growth.db')
+            try:
+                connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_sync','sync','operator',1)")
+                connection.execute(
+                    "INSERT INTO account_experience_events(event_id,user_id,event_type,subject_key,points,rule_version,created_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    ('xp_legacy_gov','usr_sync',GROWTH_GOVERNANCE_EVENT,'2026-09-30',18,2,
+                     '2026-09-30T09:00:00+08:00'))
+                connection.execute(
+                    "INSERT INTO account_experience_events(event_id,user_id,event_type,subject_key,points,rule_version,created_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    ('xp_poison','usr_sync',GROWTH_REVIEW_EVENT,'2026-09-30',18,2,
+                     '2026-09-30T10:00:00+08:00'))
+                connection.execute(
+                    "INSERT INTO account_experience_events(event_id,user_id,event_type,subject_key,points,rule_version,created_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    ('xp_good','usr_sync',GROWTH_APPROVAL_EVENT,'pending:1',2,2,
+                     '2026-09-30T11:00:00+08:00'))
+                connection.execute(
+                    f"INSERT INTO {GROWTH_SYNC_TABLE}(event_id,user_id,status,attempts,created_at) "
+                    "VALUES(?,?,'pending',0,?),(?,?,'pending',0,?),(?,?,'pending',0,?)",
+                    ('xp_legacy_gov','usr_sync','2026-09-30T09:00:00+08:00',
+                     'xp_poison','usr_sync','2026-09-30T10:00:00+08:00',
+                     'xp_good','usr_sync','2026-09-30T11:00:00+08:00'))
+                sent_points = []
+
+                def record(_base, _token, payload):
+                    sent_points.append((payload['eventId'], payload['points']))
+                    if payload['eventId'] == 'xp_poison':
+                        raise account_growth.center_auth.CenterAuthInvalid('单条无效')
+                    return {'awarded': True}
+
+                with patch.object(account_growth.center_auth, 'record_growth_event', side_effect=record):
+                    self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_sync'), 2)
+                self.assertEqual(sent_points, [('xp_legacy_gov', GROWTH_GOVERNANCE_POINTS),
+                                               ('xp_poison', 18), ('xp_good', 2)])
+                statuses = {row['event_id']: row for row in connection.execute(
+                    f"SELECT event_id,status,attempts,last_error FROM {GROWTH_SYNC_TABLE}")}
+                self.assertEqual(statuses['xp_legacy_gov']['status'], 'sent')
+                self.assertEqual(statuses['xp_poison']['status'], 'pending')
+                self.assertEqual(statuses['xp_poison']['last_error'], '单条无效')
+                self.assertEqual(statuses['xp_good']['status'], 'sent')
             finally:
                 connection.close()
 
@@ -227,7 +331,34 @@ class GrowthTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             verify_growth(self, lambda: manualdb.connect(Path(directory) / 'growth.db'))
 
-    def test_verified_business_response_carries_growth_feedback(self):
+    def test_quote_edit_and_interaction_routes_return_scoped_awards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            connect = lambda: manualdb.connect(Path(directory) / 'growth.db')
+            connection = connect()
+            try:
+                connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_ui','ui','sales',1)")
+                connection.commit()
+            finally:
+                connection.close()
+            with patch.object(server, 'conn', side_effect=connect):
+                quote = server.act_activity_quote_usage({
+                    '_actor':'ui', '_actor_id':'usr_ui', '_role':'sales',
+                    'action':'cell_edited', 'quote_kind':'rates', 'item_count':1, 'field_type':'price'})
+                self.assertEqual(quote['growth_award']['awarded_points'], 20)
+                quote_again = server.act_activity_quote_usage({
+                    '_actor':'ui', '_actor_id':'usr_ui', '_role':'sales',
+                    'action':'cell_edited', 'quote_kind':'rates', 'item_count':1, 'field_type':'port'})
+                self.assertNotIn('growth_award', quote_again)
+                body = {'_actor':'ui','_actor_id':'usr_ui','_role':'sales','_actor_display':'ui','events':[
+                    {'event_type':'ui_click','client_event_id':'ui-detail-1','page':'/','component':'sales_rate_detail','component_label':'查看运价详情','action':'open','target':'1-c','metadata':{}},
+                    {'event_type':'ui_click','client_event_id':'ui-ding-1','page':'/','component':'sales_missing_rate','component_label':'报告未查到预期价格','action':'report_missing_rate','target':'ding','metadata':{'query_id':'q1'}},
+                ]}
+                interactions = server.act_activity_interactions(body)
+                self.assertEqual(interactions['growth_award']['awarded_points'], 51)
+                duplicate = server.act_activity_interactions(body)
+                self.assertNotIn('growth_award', duplicate)
+
+    def test_reject_has_no_award_and_verified_single_approval_has_feedback(self):
         with tempfile.TemporaryDirectory() as directory:
             connect = lambda: manualdb.connect(Path(directory) / 'growth.db')
             connection = connect()
@@ -247,9 +378,17 @@ class GrowthTests(unittest.TestCase):
                     'id': pending_id, 'note': '字段需复核', '_actor': 'ops-growth',
                     '_actor_id': 'usr_ops'})
             self.assertTrue(result['ok'])
-            self.assertEqual(result['growth_award']['awarded_points'], 18)
-            self.assertEqual(result['growth_award']['today_xp'], 18)
-            self.assertIn('summary', result['growth_award'])
+            self.assertNotIn('growth_award', result)
+            connection = connect()
+            try:
+                growth = server.award_growth_points_safe(
+                    connection, {'_actor':'ops-growth','_actor_id':'usr_ops'},
+                    GROWTH_APPROVAL_EVENT, 'pending:verified', GROWTH_APPROVAL_POINTS)
+            finally:
+                connection.close()
+            self.assertEqual(growth['awarded_points'], GROWTH_APPROVAL_POINTS)
+            self.assertEqual(growth['today_xp'], GROWTH_APPROVAL_POINTS)
+            self.assertIn('summary', growth)
 
     def test_snapshot_includes_growth_and_accepts_older_archive(self):
         with tempfile.TemporaryDirectory() as directory:

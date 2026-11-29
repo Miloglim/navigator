@@ -16,6 +16,7 @@ import json
 import re
 import sys
 from audit_connection import backend, connect
+from services.master_resolution import member_list
 
 sys.stdout.reconfigure(encoding="utf-8")
 # 船期行：日期开头 + （航次代号/船名首词 / 舱位状态词）。排除「9.22-9.30」这类区间与「10天/号/点」噪声；
@@ -54,7 +55,7 @@ def scan_default_pol(conn):
     """A：起运港＝群默认，但正文明示了默认群之外的港口。"""
     dpol = {r["name"]: r["default_pol"] for r in conn.execute(
         "SELECT name,default_pol FROM chat_groups WHERE active=1 AND default_pol IS NOT NULL")}
-    members_of = {r["name"]: {x.strip() for x in (r["members"] or "").split(",") if x.strip()}
+    members_of = {r["name"]: set(member_list(r["members"]))
                   for r in conn.execute("SELECT name,members FROM port_groups")}
     pol_words = []                      # (触发词, 规范港名)：起运港词表＝ports.kind='both' 的口岸
     for r in conn.execute("SELECT name,aliases,name_cn FROM ports WHERE kind='both'"):

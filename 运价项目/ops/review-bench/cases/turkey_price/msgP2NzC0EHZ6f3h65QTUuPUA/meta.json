@@ -1,0 +1,8 @@
+{
+ "run_id": "8e7ccf77aaf14229a14e69808c6ffdd2",
+ "run_created": 1795744824.6697485,
+ "source": "control.sqlite3",
+ "status": "needs_expected",
+ "images_missing": true,
+ "note": "baseline.json 是当时引擎的产出，不等于正确结论；expected.json 必须由人工结论写入。"
+}

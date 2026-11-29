@@ -6,6 +6,7 @@ from core.contracts import SUBMISSION_COVERAGE_VERSION, SUBMISSION_IDENTITY_FIEL
 
 
 SOURCE_ROW_IN_REMARK = re.compile(r'(?:^|[;；])\s*(来源行=[^;；\n]+)')
+SOURCE_VALUE_IN_REMARK = re.compile(r'(?:^|[;；])\s*(原始(?:起运港|目的港|船司|航线|柜型)=[^;；\n]+)')
 
 
 def projection(kind, record):
@@ -36,7 +37,10 @@ def duplicate_match_fingerprint(kind, record):
     """Business identity for additive recovery, excluding evidence-only source rows."""
     normalized = dict(record)
     normalized.pop('_source_row', None)
-    normalized['备注'] = SOURCE_ROW_IN_REMARK.sub('', str(normalized.get('备注') or '')).strip(' ;；')
+    normalized['partial_review'] = False
+    normalized['message_partial_review'] = False
+    note = SOURCE_ROW_IN_REMARK.sub('', str(normalized.get('备注') or ''))
+    normalized['备注'] = SOURCE_VALUE_IN_REMARK.sub('', note).strip(' ;；')
     return fingerprint(kind, normalized)
 
 

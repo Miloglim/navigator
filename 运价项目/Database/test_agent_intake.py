@@ -118,6 +118,20 @@ class AgentIntakeHTTPTests(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.read().decode("utf-8"))
 
+    @classmethod
+    def call_path(cls, method, path, body=None, token=TOKEN):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{cls.port}{path}",
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None,
+            method=method,
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.status, json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            return error.code, json.loads(error.read().decode("utf-8"))
+
     def test_valid_bearer_token_stages_record(self):
         status, result = self.call(payload())
         self.assertEqual(status, 200)
@@ -148,6 +162,19 @@ class AgentIntakeHTTPTests(unittest.TestCase):
         status, result = self.call(invalid)
         self.assertEqual(status, 400)
         self.assertEqual(result["error"]["code"], "invalid_request")
+
+    def test_agent_bearer_can_read_pending_and_reach_repair_route(self):
+        status, result = self.call(payload())
+        self.assertEqual(status, 200)
+        self.assertTrue(result["ok"])
+
+        status, pending = self.call_path("GET", "/api/pending?status=awaiting&kind=rates&limit=20")
+        self.assertEqual(status, 200)
+        self.assertTrue(pending["ok"])
+
+        status, repair = self.call_path("POST", "/api/agent/pending/repair", {})
+        self.assertEqual(status, 200)
+        self.assertFalse(repair["ok"])
 
 
 if __name__ == "__main__":

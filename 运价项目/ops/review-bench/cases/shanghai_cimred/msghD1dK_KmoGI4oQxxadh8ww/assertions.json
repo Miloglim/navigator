@@ -1,0 +1,13 @@
+{
+ "_source": "Skill/freight-rate-heartbeat/references/群聊规范/上海中印红/规范.md:171",
+ "_confirmed": "2026-11-27 群规范记录，26 行合并为 9 个产品",
+ "assertions": [
+  {"id": "A1", "desc": "26 行合并后只有 9 个产品", "count": {"equals": 9}},
+  {"id": "A2", "desc": "OOCL 3*40HQ 3800", "contains": {"箱型箱量": "3*40HQ"}, "where": {"海运费USD": 3800}, "kind": "exists"},
+  {"id": "A3", "desc": "ONE 1*40HQ 3500", "contains": {"箱型箱量": "1*40HQ"}, "where": {"海运费USD": 3500}, "kind": "exists"},
+  {"id": "A4", "desc": "HMM Jeddah 7000 且标 VIA NSA", "where": {"目的港": "Jeddah", "海运费USD": 7000}, "contains": {"运输方式": "VIA"}, "kind": "exists"},
+  {"id": "A5", "desc": "HMM Karachi 2*40HQ 3750", "where": {"目的港": "Karachi", "海运费USD": 3750}, "contains": {"箱型箱量": "2*40HQ"}, "kind": "exists"},
+  {"id": "A6", "desc": "HMM NSA 5*40HQ 3550", "where": {"海运费USD": 3550}, "contains": {"箱型箱量": "5*40HQ"}, "kind": "exists"},
+  {"id": "A7", "desc": "SEASPAN NSA 26*40HQ 无价保留", "where": {"_table": "space"}, "contains": {"箱型箱量": "26*40HQ"}, "kind": "exists"}
+ ]
+}

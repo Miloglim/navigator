@@ -1,0 +1,9 @@
+{
+ "_synthetic": true,
+ "note": "闸门自检样本：文本与图片都是构造的，只用来证明 verify.py 会拦错，不代表任何真实群口径。",
+ "message_id": "selftest-0001",
+ "slug": "_gate",
+ "group_cid": "selftest",
+ "message_time": "2026-11-27 00:00:00",
+ "text": "HPL现仓更新 华南-土耳其 12/6 ETD 亏舱费CNY300/柜"
+}

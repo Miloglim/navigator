@@ -141,10 +141,32 @@
       "decision": "publisher",
       "confirmed_on": "2026-10-16T14:23:47+08:00",
       "note": "管理员直接确认"
+    },
+    {
+      "group_cid": "cidycQtZjJla+WxNY9xTK6BwQ==",
+      "group": "土耳其价格更新",
+      "name": "杜佳仪 Alby",
+      "sender_id": "DzB2L9aY7sgM7uzxRIMq9T5WDZmWhGfhH",
+      "sender_open_id": "DzB2L9aY7sgM7uzxRIMq9T5WDZmWhGfhH",
+      "source": "user",
+      "decision": "publisher",
+      "confirmed_on": "2026-11-04T11:57:23+08:00",
+      "note": "管理员直接确认"
+    },
+    {
+      "group_cid": "cidxAQkHiaz8ujnZzqi0f8Uyg==",
+      "group": "MESA-青岛中印红询价群",
+      "name": "陈惠琳",
+      "sender_id": "DJRBovJOUu3iPK3iStf0wXz3RA3uxAdDawr",
+      "sender_open_id": "DJRBovJOUu3iPK3iStf0wXz3RA3uxAdDawr",
+      "source": "user",
+      "decision": "publisher",
+      "confirmed_on": "2026-11-04T11:57:49+08:00",
+      "note": "管理员直接确认"
     }
   ],
-  "revision": 34,
-  "updated_at": "2026-10-16T14:23:47+08:00",
+  "revision": 39,
+  "updated_at": "2026-11-04T11:57:49+08:00",
   "audit": [
     {
       "at": "2026-09-28T17:55:58+08:00",
@@ -983,6 +1005,132 @@
         "note": "管理员直接确认"
       },
       "revision": 34
+    },
+    {
+      "at": "2026-10-27T15:53:08+08:00",
+      "actor": "admin@yqn.com",
+      "actor_id": "usr_2d59e870ff365f089a557e64331014e0",
+      "group_cid": "cidU3K4GSO+bHPhFklCHMnZQw==",
+      "group": "地西+地黑价格更新",
+      "identity_key": "open:DSH8pPBVrCriS8Cy2NPd81bxA3uxAdDawr",
+      "name": "Jessise",
+      "action": "exclude",
+      "note": "管理员直接排除",
+      "before": [],
+      "after": {
+        "name": "Jessise",
+        "sender_id": "DSH8pPBVrCriS8Cy2NPd81bxA3uxAdDawr",
+        "sender_open_id": "DSH8pPBVrCriS8Cy2NPd81bxA3uxAdDawr",
+        "source": "user",
+        "scope": "global",
+        "decision": "excluded",
+        "excluded_on": "2026-10-27T15:53:08+08:00",
+        "source_groups": [
+          "地西+地黑价格更新"
+        ],
+        "note": "管理员直接排除"
+      },
+      "revision": 35
+    },
+    {
+      "at": "2026-11-04T11:57:04+08:00",
+      "actor": "admin@yqn.com",
+      "actor_id": "usr_2d59e870ff365f089a557e64331014e0",
+      "group_cid": "cidycQtZjJla+WxNY9xTK6BwQ==",
+      "group": "土耳其价格更新",
+      "identity_key": "open:D0JqMU6rCTmaYrjnug4UJuPYsAKLRCm4q",
+      "name": "刘泽和",
+      "action": "exclude",
+      "note": "管理员直接排除",
+      "before": [],
+      "after": {
+        "name": "刘泽和",
+        "sender_id": "D0JqMU6rCTmaYrjnug4UJuPYsAKLRCm4q",
+        "sender_open_id": "D0JqMU6rCTmaYrjnug4UJuPYsAKLRCm4q",
+        "source": "user",
+        "scope": "global",
+        "decision": "excluded",
+        "excluded_on": "2026-11-04T11:57:04+08:00",
+        "source_groups": [
+          "土耳其价格更新"
+        ],
+        "note": "管理员直接排除"
+      },
+      "revision": 36
+    },
+    {
+      "at": "2026-11-04T11:57:23+08:00",
+      "actor": "admin@yqn.com",
+      "actor_id": "usr_2d59e870ff365f089a557e64331014e0",
+      "group_cid": "cidycQtZjJla+WxNY9xTK6BwQ==",
+      "group": "土耳其价格更新",
+      "identity_key": "open:DzB2L9aY7sgM7uzxRIMq9T5WDZmWhGfhH",
+      "name": "杜佳仪 Alby",
+      "action": "confirm",
+      "note": "管理员直接确认",
+      "before": [],
+      "after": {
+        "group_cid": "cidycQtZjJla+WxNY9xTK6BwQ==",
+        "group": "土耳其价格更新",
+        "name": "杜佳仪 Alby",
+        "sender_id": "DzB2L9aY7sgM7uzxRIMq9T5WDZmWhGfhH",
+        "sender_open_id": "DzB2L9aY7sgM7uzxRIMq9T5WDZmWhGfhH",
+        "source": "user",
+        "decision": "publisher",
+        "confirmed_on": "2026-11-04T11:57:23+08:00",
+        "note": "管理员直接确认"
+      },
+      "revision": 37
+    },
+    {
+      "at": "2026-11-04T11:57:34+08:00",
+      "actor": "admin@yqn.com",
+      "actor_id": "usr_2d59e870ff365f089a557e64331014e0",
+      "group_cid": "cidGXtI/QiW1boEaK83USUKuw==",
+      "group": "MESA-上海中印红询价群",
+      "identity_key": "open:DzVQaCAIT1Uwq5e5dO7ErzBA3uxAdDawr",
+      "name": "蔡梓彤(violet)",
+      "action": "exclude",
+      "note": "管理员直接排除",
+      "before": [],
+      "after": {
+        "name": "蔡梓彤(violet)",
+        "sender_id": "DzVQaCAIT1Uwq5e5dO7ErzBA3uxAdDawr",
+        "sender_open_id": "DzVQaCAIT1Uwq5e5dO7ErzBA3uxAdDawr",
+        "source": "user",
+        "scope": "global",
+        "decision": "excluded",
+        "excluded_on": "2026-11-04T11:57:34+08:00",
+        "source_groups": [
+          "MESA-上海中印红询价群"
+        ],
+        "note": "管理员直接排除"
+      },
+      "revision": 38
+    },
+    {
+      "at": "2026-11-04T11:57:49+08:00",
+      "actor": "admin@yqn.com",
+      "actor_id": "usr_2d59e870ff365f089a557e64331014e0",
+      "group_cid": "cidxAQkHiaz8ujnZzqi0f8Uyg==",
+      "group": "MESA-青岛中印红询价群",
+      "identity_key": "open:DJRBovJOUu3iPK3iStf0wXz3RA3uxAdDawr",
+      "name": "陈惠琳",
+      "action": "confirm",
+      "note": "管理员直接确认",
+      "before": [],
+      "after": {
+        "group_cid": "cidxAQkHiaz8ujnZzqi0f8Uyg==",
+        "group": "MESA-青岛中印红询价群",
+        "name": "陈惠琳",
+        "sender_id": "DJRBovJOUu3iPK3iStf0wXz3RA3uxAdDawr",
+        "sender_open_id": "DJRBovJOUu3iPK3iStf0wXz3RA3uxAdDawr",
+        "source": "user",
+        "decision": "publisher",
+        "confirmed_on": "2026-11-04T11:57:49+08:00",
+        "note": "管理员直接确认"
+      },
+      "revision": 39
     }
   ],
   "exclusions": [
@@ -1258,6 +1406,45 @@
       "note": "管理员直接排除",
       "source_groups": [
         "北埃及价格更新"
+      ]
+    },
+    {
+      "name": "Jessise",
+      "sender_id": "DSH8pPBVrCriS8Cy2NPd81bxA3uxAdDawr",
+      "sender_open_id": "DSH8pPBVrCriS8Cy2NPd81bxA3uxAdDawr",
+      "source": "user",
+      "scope": "global",
+      "decision": "excluded",
+      "excluded_on": "2026-10-27T15:53:08+08:00",
+      "note": "管理员直接排除",
+      "source_groups": [
+        "地西+地黑价格更新"
+      ]
+    },
+    {
+      "name": "刘泽和",
+      "sender_id": "D0JqMU6rCTmaYrjnug4UJuPYsAKLRCm4q",
+      "sender_open_id": "D0JqMU6rCTmaYrjnug4UJuPYsAKLRCm4q",
+      "source": "user",
+      "scope": "global",
+      "decision": "excluded",
+      "excluded_on": "2026-11-04T11:57:04+08:00",
+      "note": "管理员直接排除",
+      "source_groups": [
+        "土耳其价格更新"
+      ]
+    },
+    {
+      "name": "蔡梓彤(violet)",
+      "sender_id": "DzVQaCAIT1Uwq5e5dO7ErzBA3uxAdDawr",
+      "sender_open_id": "DzVQaCAIT1Uwq5e5dO7ErzBA3uxAdDawr",
+      "source": "user",
+      "scope": "global",
+      "decision": "excluded",
+      "excluded_on": "2026-11-04T11:57:34+08:00",
+      "note": "管理员直接排除",
+      "source_groups": [
+        "MESA-上海中印红询价群"
       ]
     }
   ]

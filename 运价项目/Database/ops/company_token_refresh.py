@@ -11,7 +11,7 @@ from urllib.request import Request, urlopen
 
 from core.company_credentials_contracts import (
     COMPANY_TOKEN_REFRESH_STORE_FILE, KB_AUTH_REFRESH_URL, KB_TEST_TOKEN_URL,
-    KB_DINGTALK_START_URL, KB_DINGTALK_STATUS_URL,
+    KB_TOKEN_CHECK_URL, KB_DINGTALK_START_URL, KB_DINGTALK_STATUS_URL,
     KB_TOKEN_LIFETIME_SECONDS, KB_REFRESH_EARLY_SECONDS, KB_REFRESH_CHECK_SECONDS,
     KB_HTTP_TIMEOUT_SECONDS,
 )
@@ -48,8 +48,11 @@ def _post_json(url, payload, bearer=None):
         raise RuntimeError("暂时无法连接知识库") from None
 
 
-def _get_json(url):
-    request = Request(url, headers={"Accept": "application/json"}, method="GET")
+def _get_json(url, bearer=None):
+    headers = {"Accept": "application/json"}
+    if bearer:
+        headers["Authorization"] = "Bearer " + bearer
+    request = Request(url, headers=headers, method="GET")
     try:
         with urlopen(request, timeout=KB_HTTP_TIMEOUT_SECONDS) as response:
             return json.load(response)
@@ -286,6 +289,9 @@ class CompanyTokenRefresher:
                     self._save(state)
                 response = self.post(KB_TEST_TOKEN_URL, {}, bearer=access)
                 token, expiry = _test_token(response)
+                checked = self.get(KB_TOKEN_CHECK_URL, bearer=token)
+                if not isinstance(checked, dict):
+                    raise RuntimeError("知识库令牌检查响应无效")
                 current = self.credentials.credentials()
                 if not current:
                     raise RuntimeError("Navigator 公司查价凭据未配置")

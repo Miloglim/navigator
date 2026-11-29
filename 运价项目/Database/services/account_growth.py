@@ -1,7 +1,7 @@
 """Pure growth projection and request validation."""
 from core.growth_contracts import (GROWTH_HISTORY_MAX_SIZE, GROWTH_HISTORY_SIZE,
-                                   GROWTH_LEGACY_XP_PER_LEVEL, GROWTH_LEVEL_BASE_XP,
-                                   GROWTH_LEVEL_MAX_XP, GROWTH_LEVELS_PER_CYCLE)
+                                   GROWTH_LEGACY_XP_PER_LEVEL, GROWTH_LEVEL_XP,
+                                   GROWTH_LEVELS_PER_CYCLE)
 
 
 def pagination(query):
@@ -18,10 +18,8 @@ def pagination(query):
 
 
 def level_cost(level):
-    """Linear 12..30 XP ramp inside each 50-level cycle."""
-    index = max(0, min(GROWTH_LEVELS_PER_CYCLE - 1, int(level) - 1))
-    span = GROWTH_LEVEL_MAX_XP - GROWTH_LEVEL_BASE_XP
-    return GROWTH_LEVEL_BASE_XP + (index * span // (GROWTH_LEVELS_PER_CYCLE - 1))
+    """Keep every level at the same capacity for a stable 1–2 day cadence."""
+    return GROWTH_LEVEL_XP
 
 
 GROWTH_XP_PER_CYCLE = sum(level_cost(level) for level in range(1, GROWTH_LEVELS_PER_CYCLE + 1))
@@ -55,7 +53,7 @@ def summary(total, today_awarded):
     level_start = (cycle - 1) * GROWTH_XP_PER_CYCLE + level_start_in_cycle
     cost = level_cost(level)
     return {"total_xp": total, "level": level, "cycle": cycle,
-            "level_name": f"第{cycle}循环", "level_start": level_start,
+            "level_name": f"第{cycle}周期", "level_start": level_start,
             "next_threshold": level_start + cost, "level_cost": cost,
             "level_progress": total - level_start,
             "cycle_start": (cycle - 1) * GROWTH_XP_PER_CYCLE,
@@ -69,7 +67,8 @@ def award_feedback(current, awarded_points, today_xp, daily_cap):
     points = max(0, int(awarded_points))
     previous = summary(current["total_xp"] - points, False)
     return {"awarded": points > 0, "awarded_points": points,
-            "today_xp": max(0, int(today_xp)), "daily_cap": int(daily_cap),
+            "today_xp": max(0, int(today_xp)),
+            "daily_cap": None if daily_cap is None else int(daily_cap),
             "level_up": (current["cycle"], current["level"]) !=
                         (previous["cycle"], previous["level"]),
             "cycle_up": current["cycle"] != previous["cycle"],

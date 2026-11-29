@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -81,6 +82,40 @@ class PublisherSyncTests(unittest.TestCase):
         self.assertEqual(candidate['assessment']['message_count'],1)
         self.assertEqual(candidate['assessment']['historical_message_count'],1)
         self.assertEqual(r.decision_for(result,'fixture',history)['action'],'parse')
+
+    def test_snapshot_reads_completed_orchestrator_pull(self):
+        (self.work/'msgs_fixture'/'fixture.json').unlink()
+        orchestrator=self.work.parent/'orchestrator'
+        artifact=orchestrator/'artifacts'/'run-current'
+        artifact.mkdir(parents=True)
+        r.atomic_json(artifact/'pull.json',{'message_id':'m1'})
+        connection=sqlite3.connect(orchestrator/'control.sqlite3')
+        try:
+            connection.executescript("""
+                CREATE TABLE runs(id TEXT PRIMARY KEY, trigger_key TEXT UNIQUE NOT NULL, lane TEXT NOT NULL,
+                                  mode TEXT NOT NULL, created REAL NOT NULL, input TEXT NOT NULL,
+                                  priority INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE tasks(id TEXT PRIMARY KEY, run_id TEXT NOT NULL, stage TEXT NOT NULL,
+                                   position INTEGER NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
+                                   generation INTEGER NOT NULL DEFAULT 0, owner TEXT, lease_until REAL,
+                                   available REAL NOT NULL DEFAULT 0, result TEXT, error TEXT NOT NULL DEFAULT '',
+                                   failure_kind TEXT NOT NULL DEFAULT '', recoveries INTEGER NOT NULL DEFAULT 0,
+                                   UNIQUE(run_id,stage));
+            """)
+            connection.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",(
+                'run-current','test:fixture','group:fixture','production-batch',1.0,
+                json.dumps({'group':GROUPS[0]},ensure_ascii=False),0))
+            result={'before':'2026-09-24T16:00:00+08:00','envelope':{
+                'messages':[MESSAGE],'count':1,'complete':True,'paginationKnown':True,'hasMore':False}}
+            connection.execute("INSERT INTO tasks(id,run_id,stage,position,status,result) VALUES(?,?,?,?,?,?)",
+                               ('task-current','run-current','pull',1,'SUCCEEDED',json.dumps(result,ensure_ascii=False)))
+            connection.commit()
+        finally:
+            connection.close()
+        snapshot=self.snapshot()
+        self.assertEqual(snapshot['data']['groups'][0]['covered_workdays'],1)
+        self.assertEqual(snapshot['data']['candidates'][0]['assessment']['message_count'],1)
+        self.assertEqual(snapshot['data']['warnings'],[])
 
     def test_stale_write_cannot_overwrite_newer_confirmation(self):
         self.save('confirm')

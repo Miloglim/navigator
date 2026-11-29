@@ -9,6 +9,7 @@ COMPANY_TOKEN_REFRESH_CONNECT_ROUTE = "/api/admin/company-token-refresh/connect"
 KB_BROWSER_LOGIN_URL = "https://knowledge.iyunquna.com/me"
 KB_AUTH_REFRESH_URL = "https://knowledge.iyunquna.com/api/auth/refresh"
 KB_TEST_TOKEN_URL = "https://knowledge.iyunquna.com/api/me/test-token"
+KB_TOKEN_CHECK_URL = "https://knowledge.iyunquna.com/api/me"
 KB_DINGTALK_START_URL = "https://knowledge.iyunquna.com/api/auth/dingtalk/start"
 KB_DINGTALK_STATUS_URL = "https://knowledge.iyunquna.com/api/auth/dingtalk/status"
 KB_TOKEN_LIFETIME_SECONDS = 24 * 60 * 60

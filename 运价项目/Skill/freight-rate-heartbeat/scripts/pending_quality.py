@@ -9,7 +9,7 @@ if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8')
 logging.basicConfig(level=logging.INFO,format='[%(asctime)s] [%(levelname)s] [pending_quality] %(message)s')
 def main():
     parser=argparse.ArgumentParser(description=__doc__);commands=parser.add_subparsers(dest='command',required=True)
-    nxt=commands.add_parser('next');nxt.add_argument('--limit',type=int,default=DEFAULT_BATCH_SIZE)
+    nxt=commands.add_parser('next');nxt.add_argument('--limit',type=int,default=DEFAULT_BATCH_SIZE);nxt.add_argument('--message-id',action='append',default=[])
     done=commands.add_parser('finish');done.add_argument('--claim',required=True);done.add_argument('--report',required=True)
     commands.add_parser('status')
     refresh=commands.add_parser('refresh');refresh.add_argument('--claim',required=True)
@@ -17,7 +17,7 @@ def main():
     try:
         if args.command=='next':
             if not 1<=args.limit<=MAX_BATCH_SIZE:raise ValueError('limit outside bounded batch size')
-            data=runner.next_batch(args.limit)
+            data=runner.next_batch(args.limit,args.message_id or None)
         elif args.command=='finish':data=runner.finish(args.claim,args.report)
         elif args.command=='refresh':data=runner.refresh(args.claim)
         else:data=runner.status()

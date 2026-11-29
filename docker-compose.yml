@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["local-db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: milogin_center
+      POSTGRES_USER: ${FREIGHT_POSTGRES_USER:-milogin_app}
+      POSTGRES_PASSWORD: ${FREIGHT_POSTGRES_PASSWORD:?set FREIGHT_POSTGRES_PASSWORD}
+    volumes:
+      - navigator-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FREIGHT_POSTGRES_USER:-milogin_app} -d milogin_center"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  navigator-api:
+    build: .
+    restart: unless-stopped
+    environment:
+      FREIGHT_POSTGRES_HOST: ${FREIGHT_POSTGRES_HOST:?set FREIGHT_POSTGRES_HOST}
+      FREIGHT_POSTGRES_PORT: ${FREIGHT_POSTGRES_PORT:-5432}
+      FREIGHT_POSTGRES_DATABASE: milogin_center
+      FREIGHT_POSTGRES_USER: ${FREIGHT_POSTGRES_USER:?set FREIGHT_POSTGRES_USER}
+      FREIGHT_POSTGRES_PASSWORD: ${FREIGHT_POSTGRES_PASSWORD:?set FREIGHT_POSTGRES_PASSWORD}
+      FREIGHT_POSTGRES_APPLICATION_NAME: navigator-api
+      FREIGHT_POSTGRES_SCHEMA: navigator
+      NAVIGATOR_CENTER_AUTH_URL: ${NAVIGATOR_CENTER_AUTH_URL:?set NAVIGATOR_CENTER_AUTH_URL}
+      NAVIGATOR_TRUSTED_PROXY_HTTPS: "1"
+      NAVIGATOR_AGENT_API_TOKEN: ${NAVIGATOR_AGENT_API_TOKEN:?set NAVIGATOR_AGENT_API_TOKEN}
+      NAVIGATOR_DOWNLOADS_DIR: /var/lib/navigator/downloads
+      NAVIGATOR_DOWNLOADS_BASE_URL: ${NAVIGATOR_DOWNLOADS_BASE_URL:-}
+    volumes:
+      - navigator-images:/opt/web/ws-8795/运价项目/Database/images
+      - navigator-runtime:/opt/web/ws-8795/运价项目/Skill/heartbeat-data
+      - navigator-downloads:/var/lib/navigator/downloads
+    ports:
+      - ${NAVIGATOR_API_BIND_ADDRESS:-127.0.0.1}:8795:8795
+
+  navigator-orchestrator:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      navigator-api:
+        condition: service_healthy
+    working_dir: /opt/web/ws-8795/运价项目/ops/freight-orchestrator
+    command: ["python", "orchestrator.py", "service", "--host", "0.0.0.0", "--port", "8797", "--codex", "/opt/tools/codex", "--dws", "/opt/tools/dws"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; raise SystemExit(0 if urllib.request.urlopen('http://127.0.0.1:8797/api/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    environment:
+      FREIGHT_POSTGRES_HOST: ${FREIGHT_POSTGRES_HOST:?set FREIGHT_POSTGRES_HOST}
+      FREIGHT_POSTGRES_PORT: ${FREIGHT_POSTGRES_PORT:-5432}
+      FREIGHT_POSTGRES_DATABASE: milogin_center
+      FREIGHT_POSTGRES_USER: ${FREIGHT_POSTGRES_USER:?set FREIGHT_POSTGRES_USER}
+      FREIGHT_POSTGRES_PASSWORD: ${FREIGHT_POSTGRES_PASSWORD:?set FREIGHT_POSTGRES_PASSWORD}
+      FREIGHT_POSTGRES_APPLICATION_NAME: navigator-orchestrator
+      FREIGHT_POSTGRES_SCHEMA: navigator
+      FRT_DB_URL: http://navigator-api:8795
+      FRT_DB_TOKEN: ${NAVIGATOR_AGENT_API_TOKEN:?set NAVIGATOR_AGENT_API_TOKEN}
+      FREIGHT_ORCHESTRATOR_ALLOWED_HOST: ${NAVIGATOR_TRACE_PUBLIC_HOST:?set NAVIGATOR_TRACE_PUBLIC_HOST}
+      FREIGHT_MODEL: ${NAVIGATOR_AGENT_MODEL:-gpt-6-sol}
+      FREIGHT_WORKER_CONCURRENCY: ${NAVIGATOR_WORKER_CONCURRENCY:-2}
+      FREIGHT_WORKERS_ENABLED: ${NAVIGATOR_WORKERS_ENABLED:-false}
+      FREIGHT_CODEX_EXE: /opt/tools/codex
+      FREIGHT_DWS_EXE: /opt/tools/dws
+    volumes:
+      - navigator-images:/opt/web/ws-8795/运价项目/Database/images
+      - navigator-runtime:/opt/web/ws-8795/运价项目/Skill/heartbeat-data
+      - ${NAVIGATOR_TOOLS_DIR:-./deploy/tools}:/opt/tools:ro
+    ports:
+      - ${NAVIGATOR_TRACE_BIND_ADDRESS:-127.0.0.1}:8797:8797
+
+  migrate-ledger:
+    build: .
+    profiles: ["tools"]
+    healthcheck:
+      disable: true
+    depends_on:
+      navigator-api:
+        condition: service_healthy
+    working_dir: /opt/web/ws-8795/运价项目/Database
+    command: ["python", "-m", "ops.postgres_migrate", "--sqlite", "/seed/freight_manual.db", "--include-business-data"]
+    environment:
+      FREIGHT_POSTGRES_HOST: ${FREIGHT_POSTGRES_HOST:?set FREIGHT_POSTGRES_HOST}
+      FREIGHT_POSTGRES_PORT: ${FREIGHT_POSTGRES_PORT:-5432}
+      FREIGHT_POSTGRES_DATABASE: milogin_center
+      FREIGHT_POSTGRES_USER: ${FREIGHT_POSTGRES_USER:?set FREIGHT_POSTGRES_USER}
+      FREIGHT_POSTGRES_PASSWORD: ${FREIGHT_POSTGRES_PASSWORD:?set FREIGHT_POSTGRES_PASSWORD}
+      FREIGHT_POSTGRES_APPLICATION_NAME: navigator-ledger-migrate
+      FREIGHT_POSTGRES_SCHEMA: navigator
+    volumes:
+      - ${NAVIGATOR_SEED_DIR:-./deploy/seed}:/seed:ro
+
+volumes:
+  navigator-postgres:
+  navigator-images:
+  navigator-runtime:
+  navigator-downloads:

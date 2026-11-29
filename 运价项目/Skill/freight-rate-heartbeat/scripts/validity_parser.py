@@ -11,7 +11,7 @@ parse(text, msg_date) -> dict(valid_from, valid_to, etd)
   区间型  9.1-9.7 / 9/1-9/7 / 9.1~9.7 / 2026/09/01~09/07 / 1 Sep - 7 Sep
           -> valid_from + valid_to，etd 留空
   开船型  9/7开 / 9.12 ETD / 8.31托9.8 / 9/6晚开9/9 / 9.5托班到9.11
-          -> 只填 etd，有效期留空
+          -> 填 etd；derive 以消息日至 ETD 作为有效期
   “晚开”一律取箭头后的实际开船日：9.6晚开到9.9 -> ETD=9.9。
   不可解析 case by case / 锁8月底运价+500 / 空 -> 三者皆 None
 
@@ -39,12 +39,22 @@ _RANGE_EN = re.compile(
     r'(?:[\s-]+(\d{4}))?\s*(?:[-–—~]|\bto\b|至|到)\s*'
     r'(\d{1,2})\s*(?:st|nd|rd|th)?[\s-]*([A-Za-z]{3})[a-z]*'
     r'(?:[\s-]+(\d{4}))?\b', re.I)
+# 中文区间：11月3号-11月9日 / 2026年11月3日至9日
+_RANGE_CN = re.compile(
+    r'(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]?\s*(?:[-~–—]|至|到)\s*'
+    r'(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})[日号]?')
 # 拖班：8.31托9.8 / 9.5托9.7 / 9.10拖9.13 / 9.5托班到9.11（"托""拖"混用，都算）
 _TUO = re.compile(r'(\d{1,2})[./](\d{1,2})\s*[托拖](?:班)?(?:到|至)?\s*(\d{1,2})[./](\d{1,2})')
 # 晚开：9/6晚开到9/9 = 原计划9/6、延误后实际9/9开，ETD取后一个。
 _LATE = re.compile(r'(\d{1,2})[./-](\d{1,2})\s*晚\s*开\s*(?:到|至)?\s*(\d{1,2})[./-](\d{1,2})')
 # 单开船：9/7开 / 9.4开 / 9月7日开
 _SAIL = re.compile(r'(\d{1,2})[/./](\d{1,2})\s*(?:晚)?开')
+# 截关日：11.4截关 / 11/4截单 / 截关：11.4。仅在没有区间和 ETD 时作为有效期终点。
+_CUTOFF = re.compile(
+    r'(?:截关|截单|截港)\s*[:：]?\s*(\d{1,2})[./-](\d{1,2})'
+    r'|(\d{1,2})[./-](\d{1,2})\s*(?:截关|截单|截港)')
+_CUTOFF_DAY = re.compile(
+    r'(?:(\d{1,2})月)?(\d{1,2})[日号]?\s*(?:全天)?\s*(?:截关|截单|截港)', re.I)
 # ETD 显式：ETD: 4 SEP / 9.12 ETD / ETD 9/12 / ETD：9.8（全角冒号）
 _ETD_A = re.compile(r'ETD[:：\s]*?(\d{1,2})[/.\s](\d{1,2})', re.I)
 _ETD_B = re.compile(r'(\d{1,2})[/.\s](\d{1,2})\s*ETD', re.I)
@@ -53,10 +63,12 @@ _ETD_ISO = re.compile(r'\bETD[:：\s]*(\d{4})-(\d{2})-(\d{2})(?!\d)', re.I)
 _RANGE_SAMEM = re.compile(r'(?:(\d{4})[-/])?(\d{1,2})[./](\d{1,2})\s*(?:[-~–—]|至|到)\s*(\d{1,2})(?![\d./\-])')
 # 裸英文月日：4 SEP
 _MD_EN = re.compile(r'\b(\d{1,2})[/.\s]+([A-Za-z]{3})[a-z]*\b', re.I)
+# 中文月日：11月6号 / 2026年11月6日
+_MD_CN = re.compile(r'(?:(\d{4})年)?(\d{1,2})月(\d{1,2})(?:日|号)?')
 _WEEK = re.compile(
     r'(?:(\d{4})\s*年?\s*)?(?:第\s*)?(\d{1,2})\s*周'
-    r'|(?:(\d{4})\s*)?WK\s*(\d{1,2})'
-    r'|(?:(\d{4})\s*)?WEEK\s*(\d{1,2})', re.I)
+    r'|(?:(\d{4})\s*[-/]?\s*)?W(?:EEK)?\s*(\d{1,2})'
+    r'|(?:(\d{4})\s*)?WK\s*(\d{1,2})', re.I)
 
 
 def _ymd(y, m, d, msg):
@@ -119,6 +131,19 @@ def parse(text, msg_date=None, *, week_as_validity=False):
                                                  _ymd(yb, b, int(m.group(4)), msg_date)
             return out
 
+    # 1b) 中文区间（支持第二个月份省略）
+    m = _RANGE_CN.search(s)
+    if m:
+        sm, sd = int(m.group(2)), int(m.group(3))
+        em = int(m.group(5) or sm)
+        ed = int(m.group(6))
+        sy = int(m.group(1) or (_year_for(sm, msg_date) or (msg_date.year if msg_date else 2026)))
+        ey = int(m.group(4) or (sy if em >= sm else sy + 1))
+        out["valid_from"] = _ymd(sy, sm, sd, msg_date)
+        out["valid_to"] = _ymd(ey, em, ed, msg_date)
+        if out["valid_from"] and out["valid_to"]:
+            return out
+
     # 2) 数字区间
     m = _RANGE.search(s)
     if m:
@@ -174,6 +199,12 @@ def parse(text, msg_date=None, *, week_as_validity=False):
         out["etd"] = _ymd(_year_for(mo, msg_date) or 2026, mo, d, msg_date)
         return out
 
+    m = _MD_CN.search(s)
+    if m:
+        year = int(m.group(1) or (_year_for(int(m.group(2)), msg_date) or 2026))
+        out["etd"] = _ymd(year, int(m.group(2)), int(m.group(3)), msg_date)
+        return out
+
     # 7) 单开船
     m = _SAIL.search(s)
     if m:
@@ -184,15 +215,23 @@ def parse(text, msg_date=None, *, week_as_validity=False):
     return out
 
 
-def derive(text, msg_date=None, *, week_as_validity=False):
-    """有效期兜底窗（2026-09-10 规则 17）。返回 (valid_from, valid_to, etd, ai_default)。
+_DEFAULT_VALIDITY_DAYS = {"rates": 7, "rate": 7, "space": 2}
+
+
+def derive(text, msg_date=None, *, kind="rates", week_as_validity=False):
+    """有效期兜底窗（2026-10-27 规则修订）。返回 (valid_from, valid_to, etd, ai_default)。
 
     运价必填有效期，报价常只给船期不给区间，按三级补：
       1) 解析出区间            -> 直接用，ai_default=False
       2) 无区间但有 ETD        -> [消息日期, ETD]，ai_default=False
-      3) 既无区间又无 ETD      -> [消息日期, 消息日期+2天]，ai_default=True（看板打"AI判断"标签）
+      3) 既无区间又无 ETD      -> [消息日期, 消息日期+2天/7天]：
+         舱位 +2 天，运价 +7 天；ai_default=True（看板打"AI判断"标签）
     "当前时间"取 msg_date（消息日期），保证可重放/确定性；缺省用今天。
     """
+    try:
+        fallback_days = _DEFAULT_VALIDITY_DAYS[kind]
+    except KeyError as exc:
+        raise ValueError("kind must be rates or space: %s" % kind) from exc
     r = parse(text, msg_date, week_as_validity=week_as_validity)
     if isinstance(msg_date, str):
         anchor = date.fromisoformat(msg_date[:10])
@@ -217,9 +256,22 @@ def derive(text, msg_date=None, *, week_as_validity=False):
             cand = _ymd(_year_for(mo, anchor) or anchor.year, mo, dd, anchor)
         if cand and cand >= anchor_s:
             return anchor_s, cand, cand, False
+    cutoff = _CUTOFF.search(str(text or ""))
+    cutoff_day = _CUTOFF_DAY.search(str(text or ""))
+    if cutoff:
+        mo, dd = int(cutoff.group(1) or cutoff.group(3)), int(cutoff.group(2) or cutoff.group(4))
+        cutoff_s = _ymd(_year_for(mo, anchor) or anchor.year, mo, dd, anchor)
+    elif cutoff_day:
+        mo, dd = int(cutoff_day.group(1) or anchor.month), int(cutoff_day.group(2))
+        cutoff_s = _ymd(_year_for(mo, anchor) or anchor.year, mo, dd, anchor)
+    else:
+        cutoff_s = None
+    if cutoff_s and cutoff_s >= anchor_s:
+        valid_to = min(cutoff_s, etd) if etd and etd >= anchor_s else cutoff_s
+        return anchor_s, valid_to, etd, False
     if etd and etd >= anchor_s:
         return anchor_s, etd, etd, False
-    return anchor_s, (anchor + timedelta(days=2)).isoformat(), etd, True
+    return anchor_s, (anchor + timedelta(days=fallback_days)).isoformat(), etd, True
 
 
 if __name__ == "__main__":

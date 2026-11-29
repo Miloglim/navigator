@@ -68,8 +68,15 @@ class Tests(unittest.TestCase):
                     '箱型箱量': '2TEU', '备注': 'ETA 10/23；还空箱期限10/18 12:00',
                     '_source_row': 'bill:EGLV123'})
         agent.validate_schema({'records': [row]}, agent.PRODUCTION_SCHEMAS['extract'])
+        self.assertIn('运输方式', spec['properties'])
+        self.assertIn('TRANS', spec['properties']['运输方式']['description'])
         self.assertNotIn('ETA', spec['properties'])
         self.assertNotIn('还空箱期限', spec['properties'])
+
+    def test_extract_prompt_requires_row_bound_transport_mode(self):
+        prompt = self._production_prompt('extract')
+        self.assertIn('同一消息不同港口行有不同VIA时必须逐行绑定', prompt)
+        self.assertIn('TRANS', prompt)
 
     def test_inventory_can_distinguish_two_allocations_of_same_product(self):
         spec = agent.PRODUCTION_SCHEMAS['inventory']['properties']['cells']['items']
@@ -166,6 +173,23 @@ class Tests(unittest.TestCase):
                 agent.hidden_subprocess_options(),
                 {"creationflags": agent.subprocess.CREATE_NO_WINDOW},
             )
+
+    def test_large_image_fact_sets_extend_followup_timeout(self):
+        facts = [{"text": "事实", "location": f"image:1:row:{i}"} for i in range(65)]
+        source = {"image_paths": ["image.jpg"]}
+        results = {"vision": {"facts": facts}}
+        self.assertGreater(
+            agent.stage_timeout_seconds("extract", source, results),
+            agent.AGENT_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            agent.stage_timeout_seconds("classify", source, results),
+            agent.AGENT_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            agent.stage_timeout_seconds("audit", source, {"vision": {"facts": facts * 100}}),
+            agent.MAX_IMAGE_AGENT_TIMEOUT_SECONDS,
+        )
 
     def test_non_windows_agent_process_keeps_platform_defaults(self):
         with patch.object(agent.os, "name", "posix"):

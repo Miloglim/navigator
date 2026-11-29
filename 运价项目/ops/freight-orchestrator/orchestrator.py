@@ -4,12 +4,13 @@ import hashlib
 import json
 import logging
 import shutil
+import subprocess
 import sys
 import threading
 import uuid
 import time
 from pathlib import Path
-from freight_flow.core.contracts import PORT, SCHEDULED_SHARDS
+from freight_flow.core.contracts import HOST, PORT, SCHEDULED_SHARDS
 from freight_flow.services.workflow import plan
 from freight_flow.transport.store import Store
 from freight_flow.transport.agent import Agent
@@ -20,6 +21,8 @@ from freight_flow.transport.production import atomic_json
 from freight_flow.transport.daemon import (service_status, start_service, start_worker,
                                            stop_service, worker_lock)
 from freight_flow.transport.engine import EngineService
+from freight_flow.transport.issue_worker import process_one as process_issue
+from freight_flow.transport.issue_worker import reconcile as reconcile_issues
 from freight_flow.transport.runtime_control import RuntimeControl
 from freight_flow.transport.runtime_settings import effective_settings
 from freight_flow.core.contracts import PRODUCTION_MESSAGE_STAGES, PULSE_SECONDS
@@ -97,6 +100,7 @@ def main():
     history.add_argument('--history-start', required=True)
     history.add_argument('--history-end', required=True)
     history.add_argument('--batch-size', type=int, default=3)
+    history.add_argument('--message-plan', type=Path)
     history.add_argument('--trigger-key', required=True)
     cancel_history = sub.add_parser('cancel-history')
     cancel_history.add_argument('--reason', default='用户取消历史回补，恢复实时水位拉取')
@@ -115,6 +119,7 @@ def main():
     resume.add_argument('--recheck-inventory', action='store_true')
     serve = sub.add_parser("serve")
     serve.add_argument("--port", type=int, default=PORT)
+    serve.add_argument("--host", default=HOST)
     serve.add_argument("--dws")
     serve.add_argument("--model")
     serve.add_argument("--schedule", type=Path, default=Path(__file__).parent / "config" / "schedule.json")
@@ -125,6 +130,7 @@ def main():
     service.add_argument("--model")
     service.add_argument("--schedule", type=Path, default=Path(__file__).parent / "config" / "schedule.json")
     service.add_argument("--port", type=int, default=PORT)
+    service.add_argument("--host", default=HOST)
     service.add_argument("--concurrency", type=int)
     start_service_parser = sub.add_parser("start-service")
     start_service_parser.add_argument("--codex")
@@ -135,6 +141,20 @@ def main():
     start_service_parser.add_argument("--concurrency", type=int)
     sub.add_parser("stop-service")
     sub.add_parser("service-status")
+    sub.add_parser("issue-scan")
+    issue_list = sub.add_parser("issue-list")
+    issue_list.add_argument("--status", default="")
+    issue_list.add_argument("--limit", type=int, default=50)
+    issue_show = sub.add_parser("issue-show")
+    issue_show.add_argument("--id", required=True)
+    issue_process = sub.add_parser("issue-process")
+    issue_process.add_argument("--id")
+    issue_process.add_argument("--auto", action="store_true")
+    issue_process.add_argument("--dry-run", action="store_true")
+    issue_process.add_argument("--invoke", action="store_true")
+    issue_process.add_argument("--repair", action="store_true")
+    issue_reconcile = sub.add_parser("issue-reconcile")
+    issue_reconcile.add_argument("--scan", action="store_true")
     sub.add_parser("status")
     sub.add_parser('maintain')
     args = parser.parse_args()
@@ -153,7 +173,7 @@ def main():
     elif args.command == 'enqueue-history':
         adapter = Production(ROOT, args.runtime, store, None, dws=configured_values(args)['dws_exe'])
         result = {'run_id': adapter.enqueue_history(args.trigger_key, args.only, args.history_start,
-                                                    args.history_end, args.batch_size)}
+                                                    args.history_end, args.batch_size, args.message_plan)}
     elif args.command == 'cancel-history':
         result = store.cancel_history(args.reason)
     elif args.command == 'start-worker':
@@ -180,6 +200,25 @@ def main():
             result = {'recheck_inventory': True}
         else:
             result = {'resumed_tasks': store.resume(args.run_id)}
+    elif args.command == "issue-scan":
+        result = store.ingest_quality_alerts(store.quality_state().get("quality_alerts") or [])
+    elif args.command == "issue-list":
+        result = {"issues": store.list_issues(args.status, args.limit)}
+    elif args.command == "issue-show":
+        result = store.get_issue(args.id) or {}
+    elif args.command == "issue-process":
+        if not args.auto:
+            result = {"claimed": False, "reason": "issue-process requires --auto"}
+        else:
+            result = process_issue(
+                store, args.runtime, effective_settings(RUNTIME_SETTINGS),
+                invoke=args.invoke, dry_run=args.dry_run, replay=args.repair, issue_id=args.id)
+    elif args.command == "issue-reconcile":
+        quality = store.quality_state()
+        if args.scan:
+            store.ingest_quality_alerts(quality.get("quality_alerts") or [])
+            quality = store.quality_state()
+        result = reconcile_issues(store, quality)
     elif args.command == "status":
         result = store.runs()
     elif args.command == 'maintain':
@@ -191,7 +230,7 @@ def main():
                                  model=configured['model'], concurrency=configured['concurrency'],
                                  start_auth_monitor=True)
         server(store, Path(__file__).parent / "web" / "index.html", args.port,
-               runtime_control=control).serve_forever()
+               runtime_control=control, bind_host=args.host).serve_forever()
         return
     elif args.command == "service":
         configured = configured_values(args, require_codex=True)
@@ -203,7 +242,7 @@ def main():
             service = EngineService(args.runtime, store, production, args.schedule, configured['model'],
                                     concurrency=configured['concurrency'],
                                     workers_enabled=configured['workers_enabled'])
-            service.serve_forever(Path(__file__).parent / "web" / "index.html", args.port)
+            service.serve_forever(Path(__file__).parent / "web" / "index.html", args.port, args.host)
         return
     else:
         configured = configured_values(args, require_codex=True)

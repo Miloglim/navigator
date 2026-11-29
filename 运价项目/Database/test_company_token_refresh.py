@@ -11,6 +11,12 @@ from transport.company_credential_routes import build_company_credential_routes
 
 
 class CompanyTokenRefreshTests(unittest.TestCase):
+    @staticmethod
+    def request(now=None):
+        now = now or datetime.now(timezone.utc)
+        return {"_role": "admin", "_client_ip": "127.0.0.1", "_actor_id": "usr-local-admin",
+                "_subject_id": "admin-1", "_login_at": now.isoformat()}
+
     def test_refresh_rotates_existing_credential_without_exposing_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             seal = lambda value: b"sealed:" + value[::-1]
@@ -40,8 +46,10 @@ class CompanyTokenRefreshTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             refresher.refresh()
             self.assertEqual(len(calls), 2)
-            get_routes, post_routes = build_company_credential_routes(credentials, refresher)
-            request = {"_role": "admin", "_client_ip": "127.0.0.1", "_actor_id": "admin-1"}
+            now = datetime.now(timezone.utc)
+            get_routes, post_routes = build_company_credential_routes(
+                credentials, refresher, owner_user_id="admin-1", now_provider=lambda: now)
+            request = self.request(now)
             self.assertIsNone(post_routes["/api/admin/company-token-refresh/now"](request)["data"]["last_error"])
             self.assertEqual(len(calls), 4)
             clock[0] += timedelta(hours=22)
@@ -57,9 +65,9 @@ class CompanyTokenRefreshTests(unittest.TestCase):
             self.assertFalse(refresher.status("admin-2")["auto_refresh"])
             self.assertIsNone(refresher.status("admin-2")["last_success_at"])
             with self.assertRaises(PermissionError):
-                post_routes["/api/admin/company-token-refresh/now"]({**request, "_client_ip": "192.0.2.1"})
+                post_routes["/api/admin/company-token-refresh/now"]({**request, "_subject_id": "admin-2"})
             with self.assertRaises(PermissionError):
-                post_routes["/api/admin/company-token-refresh/enable"]({**request, "_client_ip": "192.0.2.1"})
+                post_routes["/api/admin/company-token-refresh/enable"]({**request, "_subject_id": "admin-2"})
 
     def test_failed_refresh_keeps_current_token_and_reports_failure(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -107,14 +115,15 @@ class CompanyTokenRefreshTests(unittest.TestCase):
 
             refresher = CompanyTokenRefresher(credentials, Path(directory) / "refresh.bin", seal, unseal,
                                                post=post, get=get)
-            get_routes, routes = build_company_credential_routes(credentials, refresher)
-            request = {"_role": "admin", "_client_ip": "127.0.0.1", "_actor_id": "admin-1"}
-            with self.assertRaises(PermissionError):
-                routes[COMPANY_TOKEN_REFRESH_CONNECT_ROUTE]({**request, "_client_ip": "192.0.2.1"})
-            started = routes[COMPANY_TOKEN_REFRESH_CONNECT_ROUTE](request)["data"]
+            now = datetime.now(timezone.utc)
+            get_routes, routes = build_company_credential_routes(
+                credentials, refresher, owner_user_id="admin-1", now_provider=lambda: now)
+            request = self.request(now)
+            remote_request = {**request, "_client_ip": "192.0.2.1"}
+            started = routes[COMPANY_TOKEN_REFRESH_CONNECT_ROUTE](remote_request)["data"]
             self.assertIn("login.dingtalk.com", started["auth_url"])
             self.assertNotIn("browser-secret", str(started))
-            result = get_routes[COMPANY_TOKEN_REFRESH_ROUTE](request)["data"]
+            result = get_routes[COMPANY_TOKEN_REFRESH_ROUTE](remote_request)["data"]
             self.assertEqual(result["connection_state"], "connected")
             self.assertTrue(result["expiry_estimated"])
             self.assertEqual(credentials.credentials()["token"], "kbtt_new")

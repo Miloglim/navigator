@@ -2,8 +2,9 @@
 import json
 import uuid
 from core.contracts import ACCOUNT_AVATAR_ALL_IDS, ACCOUNT_AVATAR_PREF, ADMIN_ROLES, ok
-from core.notice_contracts import (NOTICES_ROUTE, NOTICE_SAVE_ROUTE, NOTICE_DELETE_ROUTE,
-    NOTICE_PIN_ROUTE, NOTICE_PAGE_SIZE, NOTICE_PAGE_MAX)
+from core.notice_contracts import (NOTICES_ROUTE, NOTICE_UNREAD_ROUTE, NOTICE_READ_ROUTE,
+    NOTICE_SAVE_ROUTE, NOTICE_DELETE_ROUTE, NOTICE_PIN_ROUTE, NOTICE_PAGE_SIZE, NOTICE_PAGE_MAX,
+    NOTICE_READ_TABLE)
 from services.notices import (notice_expiry, notice_form, notice_matches, pin_transition,
                              notice_targets, notice_scope_matches, notice_scope_values)
 from services.display_preferences import preferred_values
@@ -11,8 +12,18 @@ from core.contracts import DISPLAY_GROUPS_PARAM
 
 
 def build_notice_routes(connect, now, log, on_pin_request=None, on_pin_result=None):
+    def recipient_id(body):
+        value = str(body.get('_actor_id') or '').strip()
+        if not value:
+            raise PermissionError('请先登录')
+        return value
+
     def groups(conn):
         return [r[0] for r in conn.execute('SELECT name FROM chat_groups WHERE active=1 ORDER BY name')]
+
+    def group_regions(conn):
+        return {row['name']:str(row['region'] or '').strip() or '未归属'
+                for row in conn.execute('SELECT name,region FROM chat_groups WHERE active=1 ORDER BY name')}
 
     def routes(conn):
         return [r[0] for r in conn.execute('SELECT name FROM routes WHERE active=1 ORDER BY COALESCE(sort,900),name')]
@@ -94,6 +105,16 @@ def build_notice_routes(connect, now, log, on_pin_request=None, on_pin_result=No
                     + ' LIMIT ? OFFSET ?', (*args, limit, offset))]
                 for row in rows:
                     row['tags'] = json.loads(row.pop('tags_json'))
+            user_id = str(query.get('_actor_id') or '').strip()
+            read_revisions = {}
+            if user_id and rows:
+                placeholders = ','.join('?' for _ in rows)
+                for receipt in conn.execute(
+                        'SELECT notice_id,revision FROM '+NOTICE_READ_TABLE+' WHERE recipient_id=? '
+                        'AND notice_id IN ('+placeholders+')', (user_id, *[row['id'] for row in rows])):
+                    read_revisions[receipt['notice_id']] = int(receipt['revision'])
+            for row in rows:
+                row['unread'] = bool(user_id and read_revisions.get(row['id'], 0) < int(row['revision']))
             author_ids = sorted({row['author_id'] for row in rows})
             avatars = {}
             if author_ids:
@@ -110,8 +131,47 @@ def build_notice_routes(connect, now, log, on_pin_request=None, on_pin_result=No
                 row.pop('target_groups_json', None)
                 row.pop('target_routes_json', None)
             tags = sorted({tag for r in conn.execute('SELECT tags_json FROM announcements WHERE deleted=0 AND (expires_on IS NULL OR expires_on>=?)', (today,)) for tag in json.loads(r[0])})
-            return ok({'rows':rows,'total':total,'limit':limit,'offset':offset,'groups':groups(conn),'routes':routes(conn),'tags':tags,
+            return ok({'rows':rows,'total':total,'limit':limit,'offset':offset,'groups':groups(conn),
+                       'group_regions':group_regions(conn),'routes':routes(conn),'tags':tags,
                        'expiry_supported':True})
+        finally:
+            conn.close()
+
+    def unread(query):
+        user_id = recipient_id(query)
+        conn = connect()
+        try:
+            count = conn.execute(
+                'SELECT COUNT(*) FROM announcements a LEFT JOIN '+NOTICE_READ_TABLE+' r '
+                'ON r.recipient_id=? AND r.notice_id=a.id WHERE a.deleted=0 '
+                'AND (a.expires_on IS NULL OR a.expires_on>=?) '
+                'AND (r.notice_id IS NULL OR r.revision<a.revision)',
+                (user_id, now()[:10])).fetchone()[0]
+            return ok({'count':count})
+        finally:
+            conn.close()
+
+    def read(body):
+        user_id = recipient_id(body)
+        notice_id = str(body.get('notice_id') or '').strip()
+        stamp = now()
+        conn = connect()
+        try:
+            if notice_id:
+                rows = conn.execute('SELECT id,revision FROM announcements WHERE deleted=0 AND id=? '
+                                    'AND (expires_on IS NULL OR expires_on>=?)',
+                                    (notice_id, stamp[:10])).fetchall()
+            else:
+                rows = conn.execute('SELECT id,revision FROM announcements WHERE deleted=0 '
+                                    'AND (expires_on IS NULL OR expires_on>=?)',
+                                    (stamp[:10],)).fetchall()
+            for row in rows:
+                conn.execute('INSERT INTO '+NOTICE_READ_TABLE+'(recipient_id,notice_id,revision,read_at) '
+                             'VALUES(?,?,?,?) ON CONFLICT(recipient_id,notice_id) DO UPDATE SET '
+                             'revision=excluded.revision,read_at=excluded.read_at',
+                             (user_id, row['id'], row['revision'], stamp))
+            conn.commit()
+            return ok({'read_at':stamp})
         finally:
             conn.close()
 
@@ -187,4 +247,6 @@ def build_notice_routes(connect, now, log, on_pin_request=None, on_pin_result=No
         finally:
             conn.close()
 
-    return ({NOTICES_ROUTE:listing}, {NOTICE_SAVE_ROUTE:save, NOTICE_DELETE_ROUTE:delete, NOTICE_PIN_ROUTE:pin})
+    return ({NOTICES_ROUTE:listing, NOTICE_UNREAD_ROUTE:unread},
+            {NOTICE_SAVE_ROUTE:save, NOTICE_DELETE_ROUTE:delete, NOTICE_PIN_ROUTE:pin,
+             NOTICE_READ_ROUTE:read})

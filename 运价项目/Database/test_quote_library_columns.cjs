@@ -14,7 +14,7 @@ const {chromium} = require('playwright');
     }));
     await page.goto('http://127.0.0.1:8795/', {waitUntil:'networkidle'});
     await page.evaluate(() => {
-      S.auth={user_id:'quote-library-fixture',role:'sales',views:['sales']};
+      S.auth={user_id:'quote-library-fixture',role:'sales',views:['sales']};S.features={mail_composer:true};
       S.role='sales';
       applyAccountAccess();
       $('auth-modal').hidden=true;

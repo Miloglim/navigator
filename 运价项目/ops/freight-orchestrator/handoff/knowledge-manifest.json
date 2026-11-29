@@ -1,0 +1,247 @@
+{
+  "schema_version": "1.0",
+  "engine_version": "0.26.0",
+  "generated_at": "2026-11-27T11:19:15+0800",
+  "files": [
+    {
+      "path": "Database/docs/agent-input-contract.md",
+      "size": 23396,
+      "sha256": "bc091ced59c5b29226ffe70920211f548df5fe9bc5c01693b5ea103af7ecff15"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/SKILL.md",
+      "size": 21185,
+      "sha256": "dfeb6381e4b80a3666ae1aaf0c3c717ebc9ff8ad505ba02d5dcf9499b9fb4bf2"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/Instruction.md",
+      "size": 2401,
+      "sha256": "9653799057a2dea56922fe6450a6a2d8c18a896070c80af6efb5305ea5022547"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/extraction-rules.md",
+      "size": 44132,
+      "sha256": "905c84b6ca2b85f08b03743946d520310b899dfb622e848a23edd759e39288cf"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/learnings.md",
+      "size": 39945,
+      "sha256": "5d0b1a6e6920953ba466ff98d3cbf4f1ff2d836c033e3e539d4eac2d8a944be4"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/CMA+EMC+PIL交流群/规范.md",
+      "size": 10252,
+      "sha256": "e280278a9feeace922e914cebc14a68f4b805b64c1a9417b1d82f818e833b81a"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/COSCO+HMM+MSK+OOCL交流群/规范.md",
+      "size": 5678,
+      "sha256": "f4e0d31082cf64e661b69035db9faf06d65354685e8f72db1951fb47b821d669"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/MESA-上海中印红询价群/规范.md",
+      "size": 7375,
+      "sha256": "9f10470c89bfdc3280f97ac17dd9ff5b1b61927714da29a2f0d2de0e615373dc"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/MESA-宁波中印红询价群/规范.md",
+      "size": 3652,
+      "sha256": "76931f3bd7d74b4277e34fefa6688a92e7504038d5b7c9469c6c4885daca2a8a"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/MESA-青岛中印红询价群/规范.md",
+      "size": 5892,
+      "sha256": "e84b23c43a72ba052e2d5d8e9420c7a5219a52114b2d07e725fea8f68f25151c"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/ONE+ZIM+WHL+HPL+CSP交流群/规范.md",
+      "size": 10787,
+      "sha256": "098f3b4131a61897481ca877b92c8981d90758d04d7be1bedb7063bf3d85b936"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/YQN Overseas Unit + Thailand + Malaysia拉美沟通群/规范.md",
+      "size": 3642,
+      "sha256": "834063a070621ea10839b3cb31528ad3e2585d3196d8691c1934887a88e099f7"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/_杜佳仪系共享/规范.md",
+      "size": 6607,
+      "sha256": "5f61949ab0cb99766250424bcf965544a7d29d0f3e31955cd6706c982a46fc34"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/上海中印红/规范.md",
+      "size": 13672,
+      "sha256": "6433920b3bb9dcd43f276ff984c457e0822c98058c6ad89dcbb6c7722d1f3a25"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/上海出口-东南亚航线-华东华南华北华中销售/规范.md",
+      "size": 11492,
+      "sha256": "6329fbaeee7ca2cd95d89949eee91c8d9099cbc623d398faf694f1919fb97e84"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/上海拉美/规范.md",
+      "size": 13930,
+      "sha256": "bac3b1cb7eb0117261792c483de328b458f4f9c5766faf00ba7f8037401ba323"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/东南亚-埃及+土耳其/规范.md",
+      "size": 2414,
+      "sha256": "e050a277515e89b5d65ff72da8e71e69434714936cc3f45a8d722e5763c5dcf6"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/东南亚航线-华南航销群/规范.md",
+      "size": 27191,
+      "sha256": "3ec4bbc50fc6610c5935155b3cd8585f37b828b276574f788390c5944fda2a33"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/北埃及价格更新/业务知识沉淀.md",
+      "size": 5948,
+      "sha256": "892f2eb6228911154f534b7a35cb004e4bd79999c33a3a5fc6887eb4517b8882"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/北埃及价格更新/规范.md",
+      "size": 17664,
+      "sha256": "f27e8ebe7a91b273bb1b71315b31dfd4ca1a78821e799404a8f2910057609502"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/华南-中印红航线/规范.md",
+      "size": 8535,
+      "sha256": "e7b7ad69ac3fa812c89b815d3e6a8252260bea227559c3176af0b7f77a099cf2"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/华南-拉美/业务知识沉淀.md",
+      "size": 1028,
+      "sha256": "9d5ebddbe2d35fd04b64d987167972dc91e298bd6b59f84ef258bbafe1b8d4ed"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/华南-拉美/规范.md",
+      "size": 18061,
+      "sha256": "8e16a0c021f3bc680c52bfe845d5ae4c5f2e0c7eb20d55c373786fbb44a7d997"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/厦门-东南亚运价群/规范.md",
+      "size": 1744,
+      "sha256": "facd12907ba8a6b01a03ff74d12e7d38d0f26202060db8e2ac5633cc9a42737c"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/厦门运价总群/规范.md",
+      "size": 7146,
+      "sha256": "d04f02c7409c0ebb5b2e8342b38f991f86d75f1f75c8be6ae0f62231a5e4dc4c"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/土耳其价格更新/业务知识沉淀.md",
+      "size": 5325,
+      "sha256": "dbe84db5491012f813a3fa108b849e7317328a8d861c089a772cc6bd453b871d"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/土耳其价格更新/规范.md",
+      "size": 43098,
+      "sha256": "662079f3587b0715df6e9d930a2a75f9f9051db921aa8aec29b02c8bed2518d1"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/地西+地黑价格更新/业务知识沉淀.md",
+      "size": 2812,
+      "sha256": "d851f1a67c385eefc040a0741ad16aea12a5294bc98b9a1a05e5ec330c71d5b6"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/地西+地黑价格更新/规范.md",
+      "size": 15179,
+      "sha256": "4fc410d99130fba0afcab90315af1f4f6422909557688c1644e332cb496d2aab"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/大连+青岛中印红/规范.md",
+      "size": 4320,
+      "sha256": "33310785bca64449638c7b4a0504f1a43c55e2a0245d1795d35e5feeececf506"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/大连-拉美+美加/规范.md",
+      "size": 7508,
+      "sha256": "d6441dc50fb5afe9d31e79cd0c4866f9402bcb363635e324dcb5890b2e322a44"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/天津-MESA/规范.md",
+      "size": 12215,
+      "sha256": "daa77758cb6a9e30d706ae306c3a96164044dbd5d69504390333f081a0f415aa"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/天津-东南亚航线报价群/规范.md",
+      "size": 24601,
+      "sha256": "62ba42d3129658361c9ab64173ceecc6ed5675ea897d9c3b25b20b11858bbf9f"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/天津-澳洲-非洲运价群/规范.md",
+      "size": 11398,
+      "sha256": "5207fc55e2663db5318d8860d328912275e384b958696de5e5d1814838ade819"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/天津拉美询价群/规范.md",
+      "size": 11188,
+      "sha256": "caa8b910d0c6b78b0f06cac87c15effb9b050d1aec4ded2f9f371076c72ebff5"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/宁波-东南亚询价群/规范.md",
+      "size": 12200,
+      "sha256": "d1247fa27840ba53408f72c574a9d1a0b543683a8dfee68eb5d6a5d2ee7ec216"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/宁波中印红询价群/规范.md",
+      "size": 9347,
+      "sha256": "8a9d6486f7a5b673e19d91ef34a1aa7056dabe20a6ea27fc0262f832d3df3d92"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/宁波舱位滚动更新群/业务知识沉淀.md",
+      "size": 2909,
+      "sha256": "88418f8ab28b3ee96c00803ad9e22f99a737337eca48676967d82aab9d034096"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/宁波舱位滚动更新群/规范.md",
+      "size": 23793,
+      "sha256": "e8613ea4df5d69b08767387e6d65204116a82c6ca4d1b889df626e3b343b8aa2"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/欧洲价格更新/业务知识沉淀.md",
+      "size": 5579,
+      "sha256": "46d35f699ea14c2b4283ed034accbcffc944625ab5b45fdabc68620ff7fd4228"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/欧洲价格更新/规范.md",
+      "size": 19034,
+      "sha256": "0dcf5f095a7c7d7d76e1c5176c66be144dbbc6020b47ba34cd430d6263ec3ac4"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/美加线销售天团/规范.md",
+      "size": 9314,
+      "sha256": "222b76c889a53068d020a4369fde0c1aa2bedb5990483a04ce17515d87960981"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/青岛-东南亚群/规范.md",
+      "size": 20774,
+      "sha256": "3c480651580a453f882cfba79ac5e8c221055d493a92be397b543c42d472d6ba"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/青岛拉美运价（海外）/规范.md",
+      "size": 19737,
+      "sha256": "f9522e67e7b9d0dacad644a8d8e5fd3aeeb0407ed01c0922ff4d63b9fc76a01f"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/青岛非洲报价群/规范.md",
+      "size": 7452,
+      "sha256": "d0d00b47fe38de02703e804400ac59665a5fe72e08859de7f3f85a6d871735d1"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/references/群聊规范/黑海+以色列价格更新群/规范.md",
+      "size": 7268,
+      "sha256": "00c449027aa93cc3d85ccec59cb33e359b42f3ae93b41c864b33b68c11d4cf70"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/scripts/Instruction.md",
+      "size": 5489,
+      "sha256": "ce33c6e259faa4398be039722fbb4672eb2ad826fd1a1b47843e792f8a5be4dc"
+    },
+    {
+      "path": "Skill/freight-rate-heartbeat/scripts/llm_output_contract.md",
+      "size": 17113,
+      "sha256": "585070526d2362aaf2f440e34427021521de1e3d9058c69f950fc8c411971515"
+    }
+  ]
+}

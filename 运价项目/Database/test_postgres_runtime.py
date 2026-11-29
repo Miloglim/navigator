@@ -20,6 +20,8 @@ import manual_server
 import postgresdb
 from ops.postgres_migrate import migrate
 from ops.postgres_sync import load_dsn
+from ops.company_rate_store import create_task, save_result, update_task
+from ops.user_activity import timeline
 
 POSTGRES_TEST_ENV = "FREIGHT_POSTGRES_INTEGRATION_TEST"
 MASTER_FIXTURE_TABLES = (
@@ -93,6 +95,39 @@ class PostgresRuntimeTests(unittest.TestCase):
             connection.commit()
             manualdb.invalidate_master()
         finally:
+            connection.close()
+
+    def test_activity_result_counts_join_company_tasks(self):
+        user_id = "usr_activity_counts"
+        query_id = "97d56c46-0e7e-4c61-a1b2-c9916de4091e"
+        connection = postgresdb.Connection(self.test_dsn)
+        try:
+            connection.execute("DELETE FROM user_activity_events WHERE user_id=?", (user_id,))
+            connection.execute("DELETE FROM company_rate_tasks WHERE user_id=?", (user_id,))
+            connection.execute("INSERT INTO operators(user_id,name,display_name,role,active) VALUES(?,?,?,?,?)",
+                               (user_id, "activity-counts", "统计测试", "sales", 1))
+            from ops.user_activity import record_sales_search
+            record_sales_search(connection, {
+                "pol": "Nansha", "pod": "Buenaventura", "query_id": query_id,
+                "activity": "intentional", "_actor_id": user_id, "_role": "sales",
+            }, "/api/rates_grouped", {"total": 9, "groups": []})
+            create_task(connection, "activity-company", user_id, "company", "sig-company",
+                        {}, 100, activity_query_id=query_id)
+            save_result(connection, "activity-company", "1:2", [{"id": 1}, {"id": 2}], 100, 200)
+            update_task(connection, "activity-company", "complete", 100)
+            create_task(connection, "activity-realtime", user_id, "realtime", "sig-realtime",
+                        {}, 100, activity_query_id=query_id)
+            save_result(connection, "activity-realtime", "1:2", [{"result": [{}, {}, {}]}], 100, 200)
+            update_task(connection, "activity-realtime", "complete", 100)
+            row = timeline(connection, {"days": "7", "category": "query", "user_id": user_id})["data"]["rows"][0]
+            self.assertEqual(row["result_counts"]["local"]["count"], 9)
+            self.assertEqual(row["result_counts"]["company"]["count"], 2)
+            self.assertEqual(row["result_counts"]["realtime"]["count"], 3)
+        finally:
+            connection.execute("DELETE FROM user_activity_events WHERE user_id=?", (user_id,))
+            connection.execute("DELETE FROM company_rate_tasks WHERE user_id=?", (user_id,))
+            connection.execute("DELETE FROM operators WHERE user_id=?", (user_id,))
+            connection.commit()
             connection.close()
 
     def test_sales_sort_global_pagination(self):
@@ -595,7 +630,7 @@ class PostgresRuntimeTests(unittest.TestCase):
             master = manualdb.get_master(connection)
             base = {"起运港": "天津", "目的港": "Santos", "船司": "达飞", "航线": "南美东岸",
                     "柜型": "20GP", "海运费USD": "200", "有效期起": "2026-09-28",
-                    "有效期止": "2026-10-28", "消息原文": "bulk approval regression"}
+                    "有效期止": "2099-12-31", "消息原文": "bulk approval regression"}
             records = [dict(base), dict(base, **{"消息ID": "", "目的港": "Itajai", "海运费USD": "201"}),
                        dict(base, **{"消息ID": 123, "目的港": "Recife", "海运费USD": "202"}),
                        dict(base, **{"消息ID": "mixed", "目的港": "Suape", "海运费USD": "203"}),

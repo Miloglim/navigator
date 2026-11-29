@@ -20,7 +20,7 @@ def account_identity(row):
 
 
 def scoped_sales_query(path, query, session):
-    """Shared quote visibility; ownership is a self/all display filter, not permission."""
+    """Quote visibility by account; OPS views pin operators to their own quote identity."""
     if path not in SALES_SCOPED_GET:
         return query
     result = {k:v for k,v in query.items() if k not in ('viewer',OWNERSHIP_QUERY_PARAM)}
@@ -28,6 +28,10 @@ def scoped_sales_query(path, query, session):
     choice = query.get(OWNERSHIP_QUERY_PARAM, default)
     if choice not in (OWNERSHIP_MINE, OWNERSHIP_ALL):
         raise ValueError('ownership must be mine or all')
+    if session and session['role'] == ROLE_OPERATOR and (path in OPS_OWNERSHIP_GET or OWNERSHIP_QUERY_PARAM in query):
+        # 航管账号只管理本人报价身份归属的条目。
+        result['viewer'] = session['name']
+        return result
     if session and session['role'] in (ROLE_OPERATOR, ROLE_SUPERADMIN) and choice == OWNERSHIP_MINE:
         result['viewer'] = session['name']
     return result
@@ -54,6 +58,33 @@ def secure_transport(tls=False, peer="", forwarded_proto="", trusted_proxy_https
     except (ValueError, TypeError):
         return False
     return str(forwarded_proto).split(",", 1)[0].strip().lower() == "https"
+
+
+def request_client_ip(peer="", forwarded_for="", trusted_proxy=False):
+    """Resolve the closest client IP only for a trusted proxy request.
+
+    Caddy appends the actual peer to X-Forwarded-For. Reading from the right
+    avoids accepting a spoofed value that a client may have supplied earlier in
+    the chain. Direct clients never get to override their socket address.
+    """
+    peer_text = str(peer or "").strip()
+    if not trusted_proxy:
+        return peer_text
+    try:
+        peer_address = ipaddress.ip_address(peer_text)
+    except (ValueError, TypeError):
+        return peer_text
+    if not peer_address.is_private:
+        return peer_text
+    for candidate in reversed(str(forwarded_for or "").split(",")):
+        candidate = candidate.strip()
+        if not candidate:
+            continue
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except (ValueError, TypeError):
+            continue
+    return peer_text
 
 
 def record_in_scope(account, record):

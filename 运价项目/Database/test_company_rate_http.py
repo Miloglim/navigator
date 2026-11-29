@@ -29,8 +29,9 @@ class CompanyRateHttpTests(unittest.TestCase):
                  server.password_hash("fixture-pass"), manualdb.now_cn()),
             )
             connection.execute(
-                "INSERT INTO freight_items(entry_id,content_key,record_type,pol,pod,carrier,container_type,price_usd,status) VALUES(?,?,?,?,?,?,?,?,?)",
-                ("frt-company-local", "company-local", "rates", "SHANGHAI", "LOS ANGELES", "COSCO", "40HQ/HC", 1100, "当前生效"),
+                "INSERT INTO freight_items(entry_id,content_key,record_type,pol,pod,carrier,container_type,price_usd,status,valid_from,valid_to) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                ("frt-company-local", "company-local", "rates", "SHANGHAI", "LOS ANGELES", "COSCO", "40HQ/HC", 1100, "当前生效",
+                 "2000-01-01", "2099-12-31"),
             )
             connection.commit()
             connection.close()

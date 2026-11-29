@@ -1,9 +1,28 @@
 """Persistence adapter for user-scoped notifications."""
+import json
 import uuid
-from core.contracts import ADMIN_ROLES, ROLE_ADMIN, ok
-from core.notification_contracts import (NOTIFICATION_TABLE, NOTICE_PIN_REQUEST_KIND,
-    NOTICE_PIN_RESULT_KIND, PASSWORD_RESET_REQUEST_KIND)
-from services.notifications import action_request, event_fields, page_request, payload, read_request
+from core.contracts import (ACCOUNT_AVATAR_ALL_IDS, ACCOUNT_AVATAR_PREF, ADMIN_ROLES, AUTHENTICATED_ROLES,
+                            ROLE_ADMIN, ok)
+from core.notification_contracts import (ADMIN_UPDATE_NOTIFICATION_KIND, NOTIFICATION_TABLE, NOTICE_PIN_REQUEST_KIND,
+    NOTICE_PIN_RESULT_KIND, NOTIFICATION_MAX_PER_RECIPIENT, PASSWORD_RESET_REQUEST_KIND,
+    USER_ACTIVITY_NOTIFICATION_KIND)
+from services.notifications import (action_request, event_fields, page_request, payload, read_request,
+    update_request)
+
+REPLAYABLE_ACTIVITY_EVENTS = frozenset({
+    'sales_search', 'page_open', 'quote_usage', 'ui_click', 'field_change',
+    'page_view',
+})
+HIDDEN_ACTIVITY_PAYLOAD_MARKER = '%"event_type":"api_request"%'
+
+
+def _prune_recipient(conn, recipient_id):
+    return conn.execute(
+        'DELETE FROM '+NOTIFICATION_TABLE+' WHERE recipient_id=? AND notification_id NOT IN ('
+        'SELECT notification_id FROM '+NOTIFICATION_TABLE+' WHERE recipient_id=? '
+        'ORDER BY created_at DESC,notification_id DESC LIMIT ?)',
+        (recipient_id, recipient_id, NOTIFICATION_MAX_PER_RECIPIENT),
+    ).rowcount
 
 
 def _insert(conn, recipient_ids, event, stamp):
@@ -19,6 +38,7 @@ def _insert(conn, recipient_ids, event, stamp):
              values['kind'], values['title'], values['summary'], values['entity_type'], values['entity_id'],
              values['payload_json'], stamp, values['dedupe_key']))
         inserted += max(0, result.rowcount)
+        _prune_recipient(conn, recipient_id)
     return inserted
 
 
@@ -31,6 +51,28 @@ def notify_role(conn, role, event, stamp):
 
 def notify_user(conn, user_id, event, stamp):
     return _insert(conn, [user_id], event, stamp)
+
+
+def publish_update(conn, body, stamp):
+    values = update_request(body)
+    audience = values['audience']
+    roles = (AUTHENTICATED_ROLES if audience == 'all' else
+             ADMIN_ROLES if audience == 'admin' else (audience,))
+    recipients = [row[0] for row in conn.execute(
+        "SELECT user_id FROM operators WHERE role IN (" + ",".join("?" for _ in roles) + ") "
+        "AND active=1 ORDER BY user_id", tuple(roles))]
+    if not recipients:
+        raise ValueError('通知范围内没有启用账号')
+    batch_id = uuid.uuid4().hex
+    event = {'actor_id':body.get('_actor_id'), 'actor_name':body.get('_actor_display'),
+        'kind':ADMIN_UPDATE_NOTIFICATION_KIND, 'title':values['title'], 'summary':values['summary'],
+        'entity_type':'admin_update', 'entity_id':batch_id,
+        'payload':{'audience':audience, 'tag':values['tag'], 'color':values['color']},
+        'dedupe_key':'admin-update:'+batch_id}
+    inserted = _insert(conn, recipients, event, stamp)
+    conn.commit()
+    return ok({'batch_id':batch_id, 'audience':audience, 'recipient_count':inserted,
+               'tag':values['tag'], 'color':values['color']})
 
 
 def replace_notice_request(conn, notice, actor, stamp):
@@ -91,24 +133,51 @@ def resolve_password_reset_request(conn, user_id, stamp):
 
 
 def list_notifications(conn, query):
-    limit, offset, unread_only = page_request(query)
+    limit, offset, read_status = page_request(query)
     user_id = str(query.get('_actor_id') or '')
-    where = 'recipient_id=?' + (' AND read_at IS NULL' if unread_only else '')
-    total = conn.execute('SELECT COUNT(*) FROM '+NOTIFICATION_TABLE+' WHERE '+where, (user_id,)).fetchone()[0]
+    _prune_recipient(conn, user_id)
+    conn.commit()
+    status_filter = {'unread':' AND read_at IS NULL', 'read':' AND read_at IS NOT NULL'}.get(read_status, '')
+    where = 'recipient_id=? AND payload_json NOT LIKE ?' + status_filter
+    args = (user_id, HIDDEN_ACTIVITY_PAYLOAD_MARKER)
+    total = conn.execute('SELECT COUNT(*) FROM '+NOTIFICATION_TABLE+' WHERE '+where, args).fetchone()[0]
     rows = [dict(row) for row in conn.execute(
-        'SELECT notification_id,actor_name,kind,title,summary,entity_type,entity_id,payload_json,read_at,resolved_at,resolved_action,created_at '
+        'SELECT notification_id,actor_id,actor_name,kind,title,summary,entity_type,entity_id,payload_json,read_at,resolved_at,resolved_action,created_at '
         'FROM '+NOTIFICATION_TABLE+' WHERE '+where+' ORDER BY created_at DESC,notification_id DESC LIMIT ? OFFSET ?',
-        (user_id, limit, offset))]
+        (*args, limit, offset))]
     for row in rows:
         row['payload'] = payload(row.pop('payload_json'))
         row['unread'] = row['read_at'] is None
         row['actionable'] = row['resolved_at'] is None and bool(row['payload'].get('actions'))
-    return ok({'rows':rows, 'total':total, 'limit':limit, 'offset':offset, 'unread_only':unread_only})
+        row['replayable'] = (row['kind'] == USER_ACTIVITY_NOTIFICATION_KIND
+                             and str(query.get('_role') or '') in ADMIN_ROLES
+                             and row['payload'].get('event_type') in REPLAYABLE_ACTIVITY_EVENTS)
+    actor_ids = list(dict.fromkeys(str(row.get("actor_id") or "") for row in rows if row.get("actor_id")))
+    avatars = {}
+    if actor_ids:
+        marks = ",".join("?" for _ in actor_ids)
+        for item in conn.execute("SELECT user_id,preferences_json FROM operators WHERE user_id IN (" + marks + ")", actor_ids):
+            try:
+                prefs = json.loads(item["preferences_json"] or "{}")
+            except (TypeError, ValueError):
+                prefs = {}  # Malformed preferences must not hide the whole message list.
+            avatar = prefs.get(ACCOUNT_AVATAR_PREF) if isinstance(prefs, dict) else None
+            if avatar in ACCOUNT_AVATAR_ALL_IDS:
+                avatars[item["user_id"]] = avatar
+    for row in rows:
+        row["actor_avatar"] = avatars.get(str(row.get("actor_id") or ""))
+    from ops.user_activity import enrich_sales_search_notifications
+    enrich_sales_search_notifications(conn, rows)
+    return ok({'rows':rows, 'total':total, 'limit':limit, 'offset':offset,
+               'read_status':read_status, 'unread_only':read_status == 'unread'})
 
 
 def unread_count(conn, query):
-    count = conn.execute('SELECT COUNT(*) FROM '+NOTIFICATION_TABLE+' WHERE recipient_id=? AND read_at IS NULL',
-                         (str(query.get('_actor_id') or ''),)).fetchone()[0]
+    user_id = str(query.get('_actor_id') or '')
+    _prune_recipient(conn, user_id)
+    conn.commit()
+    count = conn.execute('SELECT COUNT(*) FROM '+NOTIFICATION_TABLE+' WHERE recipient_id=? AND read_at IS NULL '
+                         'AND payload_json NOT LIKE ?', (user_id, HIDDEN_ACTIVITY_PAYLOAD_MARKER)).fetchone()[0]
     return ok({'count':count})
 
 

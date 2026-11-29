@@ -10,7 +10,7 @@
 输出:
   draft_rate.json  / draft_space.json   候选记录（record 为中文字段键 dict，符合台账 /api/pending 契约，带 _meta）
   needs_llm.json                         模板未命中/需人工判断的消息清单
-规则口径与 SKILL.md / 台账契约一致：柜型四档、附加费进备注、原文逐字从消息文件反查。
+规则口径与 SKILL.md / 台账契约一致：柜型五档、附加费进备注、原文逐字从消息文件反查。
 """
 import json, re, sys, os, argparse
 
@@ -26,6 +26,25 @@ GROUPS = {"groups": P.chat_groups()}
 GMAP = {g["slug"]: g for g in GROUPS["groups"]}
 
 TEMPLATE_MAX_PORT_CHANGES = 3
+
+
+def infer_transport_mode(msg):
+    """Only explicit current-message direct/transfer words become transport_mode."""
+    text = str((msg or {}).get("c") or "")
+    match = re.search(r"\bVIA\s+([A-Z0-9][A-Z0-9 .,/&_-]{1,80})", text, re.I)
+    if match:
+        return "VIA " + match.group(1).strip(" .")
+    match = re.search(r"(?:经|经由)\s*([^，。；;\n]{1,40}?)(?:中转|转)", text, re.I)
+    if match:
+        return "VIA " + re.sub(r"转$", "", match.group(1).strip())
+    match = re.search(r"([A-Za-z\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff ._-]{1,24})\s*转", text, re.I)
+    if match:
+        return "VIA " + match.group(1).strip()
+    if re.search(r"直达|直航|\bDIRECT\b", text, re.I):
+        return "DIRECT"
+    if re.search(r"中转|\bVIA\b", text, re.I):
+        return "VIA"
+    return ""
 TEMPLATE_MAX_RECORD_CHANGES = 3
 
 
@@ -80,10 +99,10 @@ def norm_v(text):
     return t
 
 
-def vdates(text, msg_date, group=None):
+def vdates(text, msg_date, kind, group=None):
     """返回 (valid_from, valid_to, etd, ai_default)。ai_default=True 表示用了默认兜底窗（规则17），需打"AI判断"标签。"""
     # 周号是跨群通用的有效期表达；仅保留 validity_parser 的显式开关以兼容直接调用方。
-    return vderive(norm_v(text), msg_date, week_as_validity=True)
+    return vderive(norm_v(text), msg_date, kind=kind, week_as_validity=True)
 
 
 def has_quoted_content(msg):
@@ -120,6 +139,10 @@ def base_cells(table, msg, fields, conf):
     rec["发送人OpenID"] = msg.get("senderOpenDingTalkId") or ""
     rec["消息时间"] = msg["t"][:16]     # agent origin 服务端保留此值，必须带真实群消息时间
     rec["消息原文"] = compose_text(msg)  # 逐字，引用回复附带被引用原文；参与新增/更新判定，别改写
+    if not rec.get("运输方式"):
+        transport_mode = infer_transport_mode(msg)
+        if transport_mode:
+            rec["运输方式"] = transport_mode
     if msg.get("id"):
         rec["消息ID"] = msg.get("id")   # openMessageId，供溯源/去重
     # 记录状态不填：台账默认 当前生效/当前有效，改价/售罄由 LLM 产新行、旧行看板现算
@@ -129,7 +152,7 @@ def base_cells(table, msg, fields, conf):
 
 def rate(msg, pol, pod, route, carrier, ctype, price, validity_text="", etd=None,
          note="", conf="high", extra=None):
-    vf, vt, ev, ai = vdates(validity_text, msg["t"], msg.get("_slug"))
+    vf, vt, ev, ai = vdates(validity_text or etd or "", msg["t"], "rates", msg.get("_slug"))
     if ev and not etd:
         etd = ev
     fields = {"起运港": pol, "目的港": pod, "航线": route, "船司": carrier, "柜型": ctype,
@@ -143,7 +166,7 @@ def rate(msg, pol, pod, route, carrier, ctype, price, validity_text="", etd=None
 
 def space(msg, pol, pod, route, carrier, vessel, cutoff, etd, boxtext, ctype, qty,
           stype, price=None, note="", conf="high", extra=None):
-    vf, vt, ev, ai = vdates(cutoff or etd or "", msg["t"], msg.get("_slug"))   # 舱位也必填有效期
+    vf, vt, ev, ai = vdates(etd or cutoff or "", msg["t"], "space", msg.get("_slug"))
     fields = {"起运港": pol, "目的港": pod, "航线": route, "船司": carrier, "船名航次": vessel,
               "船期截关": cutoff, "船期ETD": etd or ev, "箱型箱量": boxtext, "柜型": ctype, "箱量": qty,
               "舱位类型": stype, "备注": note, "有效期起": vf, "有效期止": vt}
@@ -563,12 +586,14 @@ def _num(s):
 
 
 def _ctype(s):
-    """归一化 20GP、40HQ/HC、40NOR、45HQ/HC；识别不出返回 None。"""
+    """归一化 20GP、40GP、40HQ/HC、40NOR、45HQ/HC；识别不出返回 None。"""
     u = str(s or "").upper().replace("'", "").replace(" ", "")
     if "45" in u and ("HQ" in u or "HC" in u):
         return "45HQ/HC"
     if "NOR" in u:
         return "40NOR"
+    if "40" in u and any(tag in u for tag in ("GP", "DC", "DV")):
+        return "40GP"
     if "40" in u and ("HQ" in u or "HC" in u):
         return "40HQ/HC"
     if "20" in u:
@@ -618,12 +643,13 @@ def t_space_table_cache(msg, cache):
 
 PRICE_COLUMN_ALIASES = {
     "20GP": "20GP", "20DC": "20GP", "20": "20GP",
+    "40GP": "40GP", "40DC": "40GP", "40DV": "40GP",
     "40HQ/HC": "40HQ/HC", "40HQ": "40HQ/HC", "40HC": "40HQ/HC",
     "40DV/HC": "40HQ/HC",
     "40NOR": "40NOR", "40N": "40NOR", "NOR": "40NOR",
     "45HQ/HC": "45HQ/HC", "45HQ": "45HQ/HC", "45HC": "45HQ/HC",
 }
-PRICE_COLUMN_ORDER = ("20GP", "40HQ/HC", "40NOR", "45HQ/HC")
+PRICE_COLUMN_ORDER = ("20GP", "40GP", "40HQ/HC", "40NOR", "45HQ/HC")
 STANDARD_40_COLUMNS = frozenset({"40GP", "40DC"})
 EMPTY_TABLE_PRICES = frozenset({"", "/", "-", "—", "N/A", "NA", "SUSPEND"})
 

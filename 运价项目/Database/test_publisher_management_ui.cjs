@@ -11,7 +11,7 @@ assert.ok(html.includes('function renderPublisherExclusions'));
 const start=html.indexOf('function publisherAccountState');
 const end=html.indexOf('function openHealthReview',start);
 assert.ok(start>=0 && end>start,'publisher management functions exist');
-const context={S:{auth:{role:'admin'}},console};
+const context={S:{auth:{role:'admin'}},console,isAdminRole:()=>true};
 vm.createContext(context);
 vm.runInContext(html.slice(start,end),context);
 const base={identity_key:'open:oid1',sender_open_id:'oid1',sender_id:'sid1',identity_conflict:false,

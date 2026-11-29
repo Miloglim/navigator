@@ -14,10 +14,18 @@ def alias_list(value):
     return [v.strip() for v in re.split(r"[,，、;；]", str(value or "")) if v.strip()]
 
 
+def member_list(value):
+    """Parse group members without splitting canonical names that contain commas."""
+    raw = str(value or "")
+    if "|" in raw:
+        return [part.strip() for part in raw.split("|") if part.strip()]
+    return alias_list(raw)
+
+
 class NameResolver:
     def __init__(self, ports, carriers, routes, groups, scopes):
         self.canonical, self.aliases, self.targets, self.scopes = {}, {}, {}, {}
-        collections = (("port", ports, "name", ("name_cn", "name_en", "city")),
+        collections = (("port", ports, "name", ("name_cn", "name_en")),
                        ("carrier", carriers, "code", ("name_cn", "name_en")),
                        ("route", routes, "name", ()), ("port_group", groups, "name", ("label",)))
         for entity, rows, primary, columns in collections:
@@ -51,14 +59,21 @@ class NameResolver:
             index.setdefault((side, key), set()).add(candidate)
 
     def resolve(self, kind, value, source_group=""):
-        key = (kind, fold_name(value))
         result = {"input": value, "entity": None, "canonical": None, "status": "unknown"}
-        # A canonical name cannot be hijacked by another entity's alias.
-        candidates = self.canonical.get(key, set())
-        if not candidates:
+        keys = [fold_name(value)]
+        if kind in ("pol", "pod"):
+            # Port lists commonly append ", Country" or " ,ISO". Match the full
+            # writing first so comma-bearing canonical names still win.
+            prefix = str(value or "").split(",", 1)[0].strip()
+            prefix_key = fold_name(prefix)
+            if prefix_key and prefix_key not in keys:
+                keys.append(prefix_key)
+        for folded in keys:
+            key = (kind, folded)
+            # Explicit source-group rules handle business-local meanings before the
+            # global display name. This matters when a bare name is canonical for
+            # one country but a group explicitly uses it for another country.
             scoped = self.scopes.get((*key, source_group), set()) if source_group else set()
-            if not scoped:
-                scoped = self.scopes.get((*key, "*"), set())
             if scoped:
                 candidates = set()
                 for target in scoped:
@@ -66,14 +81,31 @@ class NameResolver:
                     if not hits:
                         return dict(result, status="invalid_target")
                     candidates.update(hits)
-            else:
-                candidates = self.aliases.get(key, set())
-        if len(candidates) == 1:
-            entity, canonical = next(iter(candidates))
-            return dict(result, entity=entity, canonical=canonical, status="resolved")
-        if candidates:
-            return dict(result, status="ambiguous", candidates=[
-                {"entity": entity, "canonical": canonical} for entity, canonical in sorted(candidates)])
+                if len(candidates) == 1:
+                    entity, canonical = next(iter(candidates))
+                    return dict(result, entity=entity, canonical=canonical, status="resolved")
+                if candidates:
+                    return dict(result, status="ambiguous", candidates=[
+                        {"entity": entity, "canonical": canonical}
+                        for entity, canonical in sorted(candidates)])
+            candidates = self.canonical.get(key, set())
+            if not candidates:
+                global_scoped = self.scopes.get((*key, "*"), set())
+                if global_scoped:
+                    candidates = set()
+                    for target in global_scoped:
+                        hits = self.targets.get((kind, target), set())
+                        if not hits:
+                            return dict(result, status="invalid_target")
+                        candidates.update(hits)
+                else:
+                    candidates = self.aliases.get(key, set())
+            if len(candidates) == 1:
+                entity, canonical = next(iter(candidates))
+                return dict(result, entity=entity, canonical=canonical, status="resolved")
+            if candidates:
+                return dict(result, status="ambiguous", candidates=[
+                    {"entity": entity, "canonical": canonical} for entity, canonical in sorted(candidates)])
         return result
 
     def group_index(self):
@@ -104,9 +136,15 @@ def validate_group_names(proposed, groups, ports):
         return {fold_name(value) for value in [row["name"], label, re.split(r"[（(]",label)[0]]
                 + alias_list(row.get("aliases")) if fold_name(value)}
     mine = names(proposed)
+    proposed_scope = (kind, frozenset(member_list(proposed.get("members"))),
+                      frozenset(member_list(proposed.get("specials"))))
     for row in groups:
         if row["name"] == proposed["name"] or not row.get("active", 1):
             continue
+        row_scope = (row.get("kind") or "pod", frozenset(member_list(row.get("members"))),
+                     frozenset(member_list(row.get("specials"))))
+        if directions(kind) & directions(row.get("kind")) and proposed_scope == row_scope:
+            raise ValueError("港群范围与在用港群完全相同；请停用重复港群并把名称加入标准港群别名：" + row["name"])
         if directions(kind) & directions(row.get("kind")) and mine & names(row):
             raise ValueError("港群识别名与在用港群冲突：" + row["name"])
     for port in ports:

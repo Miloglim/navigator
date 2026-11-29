@@ -46,6 +46,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -53,15 +54,17 @@ import re
 import secrets
 import shutil
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from threading import RLock, BoundedSemaphore
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
@@ -73,8 +76,17 @@ except Exception:  # noqa: BLE001 - 输出重定向到文件时无需处理
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from ops.apollo_bootstrap import startup_apollo_environment  # noqa: E402
+
+try:
+    startup_apollo_environment()
+except Exception as exc:
+    print(f"[freight-manual] [ERROR] [startup] 启动失败：{exc}", file=sys.stderr, flush=True)
+    raise SystemExit(1) from None
+
 import manualdb  # noqa: E402
-from core.contracts import AGENT_REVIEW_ISSUES_SETTLE_ROUTE, AGENT_REVIEW_ISSUES_NOISE_ROUTE
+from core.contracts import (AGENT_MASTER_ENSURE_ROUTE, AGENT_PENDING_REPAIR_ROUTE,
+                            AGENT_REVIEW_ISSUES_SETTLE_ROUTE, AGENT_REVIEW_ISSUES_NOISE_ROUTE)
 import postgresdb  # noqa: E402
 import price_sanitize  # noqa: E402
 from core.contracts import (PENDING_REJECT_GROUP_ROUTE, PENDING_SOURCE_VIEW, PENDING_WHOLE_PASSED_PARAM, OPS_ID_QUERY_PARAM, MONITORING_GROUPS_ROUTE, MONITORING_RUNS_ROUTE,
@@ -86,10 +98,13 @@ from core.settings import DeploymentSettings  # noqa: E402
 from transport.release_routes import build_release_post_routes  # noqa: E402
 from transport.system_routes import build_system_get_routes  # noqa: E402
 from transport.monitoring_routes import build_monitoring_get_routes  # noqa: E402
-from core.contracts import (AUTH_STATUS_ROUTE, LIVENESS_ROUTE, CENTER_NAVIGATOR_DASHBOARD_ROUTE, ROLE_SUPERADMIN, ROLE_ADMIN, ADMIN_ROLES,
+from core.contracts import (AUTH_STATUS_ROUTE, LIVENESS_ROUTE, CONTENT_VERSION_ROUTE, DEV_SOURCE_FILES_ROUTE, SPACE_TABLE_ROUTE, SPACE_OFFERS_ROUTE, CENTER_NAVIGATOR_DASHBOARD_ROUTE, ROLE_SUPERADMIN, ROLE_ADMIN, ADMIN_ROLES,
+                            NAVIGATOR_APP_VERSION,
                             PENDING_PRESERVE_OTHER_SOURCES, PENDING_PRESERVE_EXISTING_SOURCE_ROWS,
-                            SALES_GROUP_SUMMARY_ROUTE, SALES_GROUP_VISIT_ROUTE, fail, ok)
-from services.access_policy import account_identity, session_security_changed, scoped_sales_query, browser_write_allowed, secure_transport
+                            SALES_GROUP_SUMMARY_ROUTE, SALES_GROUP_VISIT_ROUTE,
+                            SALES_GROUP_HISTORY_CLEAR_ROUTE, fail, ok)
+from services.access_policy import (account_identity, browser_write_allowed, request_client_ip,
+                                    scoped_sales_query, secure_transport, session_security_changed)
 from ops.account_security import LoginLimiter, LoginThrottled
 from core.contracts import AUTH_REQUEST_MAX_BYTES, HTTP_REQUEST_TIMEOUT_SECONDS, HTTP_MAX_ACTIVE_REQUESTS, ROLE_OPERATOR, ROLE_SALES
 from transport.agent_routes import build_agent_post_routes
@@ -106,37 +121,45 @@ from transport.account_routes import build_account_routes, build_profile_routes
 from ops import account_selfservice
 from ops import account_growth
 from core.growth_contracts import (GROWTH_APPROVAL_EVENT, GROWTH_APPROVAL_POINTS,
-                                   GROWTH_CORRECTION_EVENT, GROWTH_CORRECTION_POINTS,
-                                   GROWTH_GOVERNANCE_EVENT, GROWTH_GOVERNANCE_ITEM_EVENT,
-                                   GROWTH_GOVERNANCE_POINTS, GROWTH_REVIEW_EVENT,
-                                   GROWTH_ROUTE, GROWTH_SEARCH_ROUTE, GROWTH_DAILY_CAP,
-                                   GROWTH_RULE_VERSION, GROWTH_HISTORY_SIZE, GROWTH_HISTORY_MAX_SIZE)
-from services.account_growth import summary as growth_summary
+                                   GROWTH_GROUP_APPROVAL_EVENT,
+                                   GROWTH_GROUP_APPROVAL_POINTS,
+                                   GROWTH_QUOTE_EDIT_EVENT, GROWTH_QUOTE_EDIT_POINTS,
+                                   GROWTH_ROUTE, GROWTH_SEARCH_ROUTE)
 from ops import admin_accounts
 from transport.admin_routes import build_admin_routes
 from core.admin_contracts import PASSWORD_CHANGE_REQUIRED
 from transport.notice_routes import build_notice_routes
 from transport.message_board_routes import build_message_board_routes
+from transport.quote_suggestion_routes import build_quote_suggestion_routes
 from core.message_board_contracts import MESSAGE_BOARD_ROUTE, MESSAGE_BOARD_CREATE_ROUTE
-from core.notice_contracts import NOTICES_ROUTE, NOTICE_SAVE_ROUTE, NOTICE_PIN_ROUTE, NOTICE_REQUEST_MAX
+from core.notice_contracts import (NOTICES_ROUTE, NOTICE_UNREAD_ROUTE, NOTICE_SAVE_ROUTE,
+                                   NOTICE_PIN_ROUTE, NOTICE_REQUEST_MAX, NOTICE_WEEKLY_IMAGE_PREFIX,
+                                   NOTICE_WEEKLY_IMAGE_PATTERN)
 from core.notification_contracts import NOTIFICATION_GET_ROUTES
-from core.feedback_contracts import FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE
+from core.live_update_contracts import LIVE_REVISION_ROUTE
+from core.feedback_contracts import FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE, FEEDBACK_FIELDS
+from core.notification_contracts import ITEM_FEEDBACK_NOTIFICATION_KIND
 from ops import item_feedback
 from ops import notifications
+from ops.live_updates import LiveRevisionBroker
 from ops import user_activity
 from transport.notification_routes import build_notification_routes
-from core.activity_contracts import (ACTIVITY_EVENTS_ROUTE, ACTIVITY_PAGE_OPEN_ROUTE,
+from core.activity_contracts import (ACTIVITY_EVENTS_ROUTE, ACTIVITY_INTERACTIONS_ROUTE, ACTIVITY_PAGE_OPEN_ROUTE,
                                      ACTIVITY_QUOTE_USAGE_ROUTE, ACTIVITY_SUMMARY_ROUTE,
                                      ACTIVITY_TIMELINE_ROUTE)
+from core.sales_port_habit_contracts import SALES_PORT_HABITS_ROUTE
+from core.presence_contracts import PAGE_SESSIONS_ROUTE, PRESENCE_HEARTBEAT_ROUTE
 from core.api_monitor_contracts import API_MONITOR_ROUTES
 from ops import api_monitor
 from ops import center_auth
+from ops.xlsx_preview import XlsxPreviewError, build_xlsx_preview
 from transport.api_monitor_routes import build_api_monitor_routes
 from core.download_contracts import DOWNLOAD_MANIFEST_ROUTE
+from services.space_offers import decorate_offers
 from services.download_catalog import DownloadCatalog, DownloadManifestInvalid, DownloadNotFound, DownloadUnavailable
-from transport.download_routes import build_download_routes, resolve_download_asset
+from transport.download_routes import InvalidByteRange, build_download_routes, parse_single_byte_range, resolve_download_asset
 
-from core.prospector_contracts import AUTHORIZE_ROUTE as PROSPECTOR_AUTHORIZE, TOKEN_ROUTE as PROSPECTOR_TOKEN, ME_ROUTE as PROSPECTOR_ME, OPTIONS_ROUTE as PROSPECTOR_OPTIONS, LOGOUT_ROUTE as PROSPECTOR_LOGOUT, POST_ROUTES as PROSPECTOR_POST
+from core.prospector_contracts import AUTHORIZE_ROUTE as PROSPECTOR_AUTHORIZE, TOKEN_ROUTE as PROSPECTOR_TOKEN, ME_ROUTE as PROSPECTOR_ME, OPTIONS_ROUTE as PROSPECTOR_OPTIONS, LOGOUT_ROUTE as PROSPECTOR_LOGOUT, PARTNER_KEY_ROUTE as PROSPECTOR_PARTNER_KEY, POST_ROUTES as PROSPECTOR_POST
 from ops import prospector_auth
 from services.prospector_auth import authorization_params, read_allowed as prospector_read_allowed, query_identity, private_http_transport
 from transport import prospector_routes
@@ -147,8 +170,26 @@ from transport.company_rate_routes import build_company_rate_routes
 from ops.company_credentials import CompanyCredentialStore
 from ops.company_token_refresh import CompanyTokenRefresher
 from transport.company_credential_routes import build_company_credential_routes
+from transport.sales_port_habit_routes import build_sales_port_habit_routes
+from transport.route_update_routes import build_route_update_routes
+from transport.presence_routes import build_presence_routes
+from ops.presence import PresenceRegistry, web_page_version
+from ops import dingtalk_delivery
+from transport.quote_delivery_routes import build_quote_delivery_routes
+from core.partner_api_contracts import (PARTNER_ADMIN_ACCOUNT, PARTNER_ADMIN_OVERVIEW_ROUTE,
+                                        PARTNER_API_PREFIX, PARTNER_DOCS_ROUTE,
+                                        PARTNER_OPENAPI_ROUTE, PARTNER_CREDENTIAL_ROUTE)
+from ops import partner_api as partner_api_store
+from transport import partner_api_routes
+from transport.partner_api_routes import build_partner_credential_routes
 
 CFG: Dict[str, Any] = {"db": "", "token": "", "backend": "sqlite", "postgres_env_file": "", "center_auth_url": "", "agent_api_token": "", "dev_mode": False}
+AGENT_BEARER_POST_ROUTES = frozenset({
+    AGENT_INTAKE_ROUTE, AGENT_MASTER_ENSURE_ROUTE, AGENT_PENDING_REPAIR_ROUTE,
+    AGENT_PENDING_SUPPRESS_ROUTE, REVIEW_ISSUES_ROUTE,
+    AGENT_REVIEW_ISSUES_SETTLE_ROUTE, AGENT_REVIEW_ISSUES_NOISE_ROUTE, "/api/validate", "/api/pending",
+})
+DEV_FILE_PREVIEW_LIMIT = 60000
 CENTER_EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 CENTER_PASSWORD_PATTERN = re.compile(r"^[A-Za-z0-9]{6,256}$")
 CENTER_EMAIL_MAX_LENGTH = 254
@@ -157,6 +198,32 @@ CENTER_SESSION_LOCK = RLock()
 CENTER_REFRESH_LOCK = RLock()
 CENTER_AUTH_CACHE: Dict[str, tuple[float, str, Dict[str, Any]]] = {}
 CENTER_AUTH_CACHE_SECONDS = 30
+DASHBOARD_CACHE_SECONDS = 60
+OPTIONS_CACHE_SECONDS = 1800   # 港口/船司/航线下拉值变化很慢，写入接口会主动失效
+OPERATORS_CACHE_SECONDS = 600
+_DASHBOARD_CACHE: Dict[tuple, tuple[float, Any]] = {}
+_DASHBOARD_CACHE_LOCK = RLock()
+
+
+def clear_dashboard_cache() -> None:
+    """候选值/统计/账号列表的派生缓存；任何写入后都要清掉。"""
+    with _DASHBOARD_CACHE_LOCK:
+        _DASHBOARD_CACHE.clear()
+
+
+def _cached_dashboard(key, producer, ttl: float = DASHBOARD_CACHE_SECONDS):
+    scope = str(CFG.get("postgres_env_file") or CFG.get("db") or "")
+    if not scope:
+        return producer()
+    now = time.monotonic()
+    with _DASHBOARD_CACHE_LOCK:
+        hit = _DASHBOARD_CACHE.get((scope, key))
+        if hit and now - hit[0] <= ttl:
+            return hit[1]
+    value = producer()
+    with _DASHBOARD_CACHE_LOCK:
+        _DASHBOARD_CACHE[(scope, key)] = (now, value)
+    return value
 SESSION_TTL_SECONDS = 30 * 24 * 60 * 60  # Absolute lifetime from login; ordinary reads do not extend it.
 SESSION_COOKIE = "freight_session"
 CENTER_REFRESH_COOKIE = "freight_center_refresh"
@@ -164,6 +231,13 @@ CENTER_REFRESH_TTL_SECONDS = 15 * 24 * 60 * 60  # Matches the center desktop ses
 LOGIN_LIMITER = LoginLimiter()
 RECOVERY_LIMITER = LoginLimiter()
 DEFAULT_PORT = 8795
+ACTUATOR_INFO_PATH = "/actuator/info"
+ACTUATOR_PROMETHEUS_PATH = "/actuator/prometheus"
+PROMETHEUS_BODY = (
+    "# HELP navigator_up Whether the Navigator process is serving requests.\n"
+    "# TYPE navigator_up gauge\n"
+    "navigator_up 1\n"
+).encode("ascii")
 MAX_BODY = 64 * 1024 * 1024      # POST body 上限（64MB）：正常单批 1000 条带原文远小于此，防异常大包吃内存
 BACKUP_KEEP = 7                  # 启动自动备份保留份数
 BACKUP_DIR_NAME = "backup"
@@ -181,10 +255,11 @@ FONT_ASSETS = frozenset({
     "ibm-plex-mono-latin-ext-500-normal.woff2",
     "ibm-plex-mono-latin-ext-600-normal.woff2",
 })
+ROLE_VIEW_ASSETS = frozenset({"ops.html", "config.html", "account.html", "monitor.html"})
 CENTER_AUTH_CACHED_READ_ROUTES = frozenset({
-    AUTH_STATUS_ROUTE, "/api/bootstrap", "/api/master", "/api/stats",
+    AUTH_STATUS_ROUTE, "/api/bootstrap", "/api/master", "/api/stats", CONTENT_VERSION_ROUTE,
     "/api/rates", "/api/space", "/api/rates_grouped", "/api/space_grouped",
-    "/api/sales/groups", "/api/group-stats", "/api/queue-stats",
+    "/api/sales/groups", SALES_PORT_HABITS_ROUTE, PAGE_SESSIONS_ROUTE, "/api/group-stats", "/api/queue-stats",
     ACCOUNT_PROFILE_ROUTE, GROWTH_ROUTE, *NOTIFICATION_GET_ROUTES,
 })
 
@@ -197,72 +272,22 @@ def contract_failure(code: str, message: str) -> Dict[str, Any]:
     return {"ok": False, "error": {"code": code, "message": message}}
 
 
-def award_growth_safe(connection, body, activity_event, subjects=(), activity_daily_cap=None):
-    """Growth is best-effort after a verified business write and never breaks it."""
+def award_growth_points_safe(connection, body, event_type, subject_key, points):
     user_id = str(body.get("_actor_id") or "").strip()
-    if not user_id or user_id == "agent":
+    if not user_id or user_id == "agent" or not subject_key or int(points) <= 0:
         return None
     try:
-        growth = account_growth.award_business_activity(
-            connection, user_id, activity_event, subjects,
-            activity_daily_cap=activity_daily_cap)
+        growth = account_growth.award_event(connection, user_id, event_type, subject_key, int(points))
         center_token = str(body.get("_center_token") or "")
-        if growth and CFG.get("center_auth_url") and center_token:
+        if growth and growth["awarded"] and CFG.get("center_auth_url") and center_token:
             try:
                 account_growth.sync_center(connection, CFG["center_auth_url"], center_token, user_id)
             except Exception as sync_error:  # noqa: BLE001 - local outbox remains pending
                 log("WARN", f"中心经验同步待重试 user={user_id}: {sync_error}")
-        return growth
+        return growth if growth and growth["awarded"] else None
     except Exception as error:  # noqa: BLE001 - business result already committed
-        log("ERROR", f"经验记账失败 user={user_id} event={activity_event}: {error}")
+        log("ERROR", f"经验记账失败 user={user_id} event={event_type}: {error}")
         return None
-
-
-def center_growth_summary(growth):
-    if not isinstance(growth, dict):
-        return None
-    return {
-        "total_xp": int(growth.get("totalXp") or 0), "level": int(growth.get("level") or 1),
-        "cycle": int(growth.get("cycle") or 1), "level_name": str(growth.get("levelName") or ""),
-        "level_start": int(growth.get("levelStart") or 0), "next_threshold": int(growth.get("nextThreshold") or 0),
-        "level_cost": int(growth.get("levelCost") or 0), "level_progress": int(growth.get("levelProgress") or 0),
-        "cycle_start": int(growth.get("cycleStart") or 0), "cycle_end": int(growth.get("cycleEnd") or 0),
-        "cycle_xp": int(growth.get("cycleXp") or 0), "today_awarded": bool(growth.get("todayAwarded")),
-    }
-
-
-def center_growth_payload(profile, query):
-    try:
-        limit = int(query.get("limit", GROWTH_HISTORY_SIZE))
-        offset = int(query.get("offset", 0))
-    except (TypeError, ValueError) as error:
-        raise ValueError("invalid growth pagination") from error
-    if not 1 <= limit <= GROWTH_HISTORY_MAX_SIZE or offset < 0:
-        raise ValueError("invalid growth pagination")
-    growth = profile.get("growth") if isinstance(profile, dict) else None
-    return ok({"summary": center_growth_summary(growth), "history": [], "total": 0,
-        "today_xp": int(growth.get("todayXp") or 0) if isinstance(growth, dict) else 0,
-        "limit": limit, "offset": offset, "rule": {
-            "version": GROWTH_RULE_VERSION, "daily_search_points": 18,
-            "daily_activity_points": 18, "approval_points": GROWTH_APPROVAL_POINTS,
-            "correction_points": GROWTH_CORRECTION_POINTS, "governance_points": GROWTH_GOVERNANCE_POINTS,
-            "daily_cap": GROWTH_DAILY_CAP, "cycle_xp": 1026}})
-
-
-def center_growth_award(receipt):
-    if not isinstance(receipt, dict) or not receipt.get("awarded"):
-        return None
-    summary = center_growth_summary(receipt.get("summary"))
-    points = int(receipt.get("awardedPoints") or 0)
-    if not summary or points <= 0:
-        return None
-    previous = growth_summary(max(0, summary["total_xp"] - points), False)
-    return {"awarded": True, "awarded_points": points,
-        "today_xp": int(receipt.get("summary", {}).get("todayXp") or 0),
-        "daily_cap": GROWTH_DAILY_CAP,
-        "level_up": (summary["cycle"], summary["level"]) != (previous["cycle"], previous["level"]),
-        "cycle_up": summary["cycle"] != previous["cycle"],
-        "previous_level": previous["level"], "previous_cycle": previous["cycle"], "summary": summary}
 
 
 def record_sales_activity_safe(connection, query, endpoint, result):
@@ -305,6 +330,15 @@ def password_hash(password: str, salt: str | None = None) -> str:
     return f"pbkdf2_sha256${iterations}${salt}${digest}"
 
 
+LOCAL_PASSWORD_LOGIN_ENV = "NAVIGATOR_LOCAL_PASSWORD_LOGIN"
+LOCAL_PASSWORD_LOGIN_LEGACY = "legacy"
+
+
+def local_password_login_enabled() -> bool:
+    """Migration-only fallback; center identity is the only login path by default."""
+    return os.environ.get(LOCAL_PASSWORD_LOGIN_ENV, "").strip().lower() == LOCAL_PASSWORD_LOGIN_LEGACY
+
+
 def password_matches(password: str, stored: str) -> bool:
     import hashlib
     try:
@@ -332,6 +366,42 @@ def center_navigator_role(access: Dict[str, Any]) -> str | None:
         "operator": ROLE_OPERATOR,
         "sales": ROLE_SALES,
     }.get(str(access.get("role") or ""))
+
+
+def ensure_prospector_partner_key(center_token: str) -> Dict[str, Any]:
+    if not CFG.get("center_auth_url"):
+        raise ValueError("中心身份未配置")
+    validated = center_auth.validate(CFG["center_auth_url"], center_token)
+    identity, access = validated["identity"], validated["access"]
+    role = center_navigator_role(access)
+    if not role:
+        raise PermissionError("当前账号没有 Navigator 权限")
+    email = str(identity.get("email") or "").strip().lower()
+    if not email:
+        raise ValueError("中心账号缺少邮箱")
+    c = conn()
+    try:
+        row = c.execute("SELECT user_id,active FROM operators WHERE lower(name)=?", (email,)).fetchone()
+        if row and not row["active"]:
+            raise PermissionError("Navigator 账号已停用")
+        if row:
+            user_id = row["user_id"]
+            c.execute("UPDATE operators SET role=?,password_hash=NULL WHERE user_id=?", (role, user_id))
+        else:
+            user_id = "usr_" + secrets.token_hex(16)
+            c.execute(
+                "INSERT INTO operators(user_id,name,display_name,role,active,match_mode,created_at) VALUES(?,?,?,?,?,?,?)",
+                (user_id, email, identity.get("displayName") or email, role, 1, "any", manualdb.now_cn()),
+            )
+        c.execute(
+            "INSERT INTO account_security(user_id,must_change_password,revision) VALUES(?,0,1) "
+            "ON CONFLICT(user_id) DO UPDATE SET must_change_password=0",
+            (user_id,),
+        )
+        c.commit()
+        return partner_api_store.ensure_prospector_credential(c, user_id, manualdb.now_cn())
+    finally:
+        c.close()
 
 
 def register_center_account(body: Dict[str, Any]) -> Dict[str, Any]:
@@ -390,9 +460,13 @@ def register_center_account(body: Dict[str, Any]) -> Dict[str, Any]:
 
 def auth_status(session: Dict[str, Any] | None) -> Dict[str, Any]:
     center_mode = bool(CFG.get("center_auth_url"))
-    return {"ok": True, "authenticated": bool(session), "auth_mode": "center" if center_mode else "local",
-            "setup_required": False if center_mode else not active_admin_exists(),
-            "features": {"message_board": bool(CFG.get("dev_mode"))},
+    local_mode = not center_mode and local_password_login_enabled()
+    return {"ok": True, "authenticated": bool(session),
+            "auth_mode": "center" if center_mode else "local" if local_mode else "disabled",
+            "setup_required": (not active_admin_exists()) if local_mode else False,
+            "features": {"message_board": bool(CFG.get("dev_mode")),
+                         "mail_composer": bool(CFG.get("dev_mode")),
+                         "dev_source_files": True},
             "user": (account_identity(session) if session else None)}
 
 
@@ -448,6 +522,7 @@ def auth_login(body: Dict[str, Any], client_ip: str) -> tuple[Dict[str, Any], st
                        int(time.time()) + SESSION_TTL_SECONDS, manualdb.now_cn()))
             c.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (int(time.time()),))
             c.commit()
+            clear_dashboard_cache()  # 首次登录会补建账号，管理列表要立刻能看到
             with CENTER_SESSION_LOCK:
                 CENTER_SESSION_TOKENS[sid] = center["token"]
             if not must_change_password:
@@ -461,6 +536,9 @@ def auth_login(body: Dict[str, Any], client_ip: str) -> tuple[Dict[str, Any], st
             return {"ok": True, "user": account_identity(local)}, sid, center["refresh_token"]
         finally:
             c.close()
+    if not local_password_login_enabled():
+        log("WARN", "拒绝本地密码登录：身份只允许来自中心")
+        raise PermissionError("本地密码登录已停用，请使用中心账号登录")
     c = conn()
     try:
         row = c.execute("SELECT o.user_id,o.name,o.display_name,o.role,o.active,o.password_hash,COALESCE(sec.must_change_password,0) AS must_change_password FROM operators o LEFT JOIN account_security sec ON sec.user_id=o.user_id WHERE o.name=?", (name,)).fetchone()
@@ -484,6 +562,8 @@ def auth_login(body: Dict[str, Any], client_ip: str) -> tuple[Dict[str, Any], st
 def auth_setup(body: Dict[str, Any]) -> Dict[str, Any]:
     if CFG.get("center_auth_url"):
         raise PermissionError("账号初始化和管理只能在中心管理库操作")
+    if not local_password_login_enabled():
+        raise PermissionError("本地账号初始化已停用，请使用中心账号")
     if active_admin_exists():
         raise PermissionError("管理员已初始化，请使用管理员账号登录")
     name, password = str(body.get("name") or "").strip(), str(body.get("password") or "")
@@ -571,6 +651,78 @@ def images_for(row: Dict[str, Any]) -> list:
     return out
 
 
+def dev_source_files(message_id: str) -> list[Dict[str, Any]]:
+    """Read source-file metadata from the local orchestrator for authenticated previews."""
+    message_id = str(message_id or "").strip()
+    if not message_id or len(message_id) > 512:
+        raise ValueError("消息ID无效")
+    control = HERE.parent / "Skill" / "heartbeat-data" / "orchestrator" / "control.sqlite3"
+    if not control.is_file():
+        return []
+    connection = sqlite3.connect(control.resolve().as_uri() + "?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        runs = connection.execute(
+            "SELECT id,input FROM runs WHERE input LIKE ? ORDER BY created DESC LIMIT 20",
+            (f"%{message_id}%",),
+        ).fetchall()
+        for run in runs:
+            try:
+                source = json.loads(run["input"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if str(source.get("message_id") or "") != message_id:
+                continue
+            task = connection.execute(
+                "SELECT result FROM tasks WHERE run_id=? AND stage='prepare' "
+                "AND status IN ('SUCCEEDED','PARTIAL_REVIEW') ORDER BY position DESC LIMIT 1",
+                (run["id"],),
+            ).fetchone()
+            if not task or not task["result"]:
+                continue
+            try:
+                prepare = json.loads(task["result"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            names = prepare.get("document_files") or []
+            paths = prepare.get("document_paths") or []
+            if not names or len(names) != len(paths):
+                continue
+            metadata = {item.get("name"): item for item in prepare.get("document_metadata") or []}
+            text = str(prepare.get("document_text") or "")
+            artifact_root = (control.parent / "artifacts" / str(run["id"]) / "files").resolve()
+            files = []
+            for name, document_path in zip(names, paths):
+                preview = text
+                if len(names) > 1:
+                    start = text.find("文件: " + str(name))
+                    if start >= 0:
+                        next_start = text.find("\n文件: ", start + 1)
+                        preview = text[start:next_start if next_start >= 0 else len(text)]
+                truncated = len(preview) > DEV_FILE_PREVIEW_LIMIT
+                info = metadata.get(name) or {}
+                workbook = None
+                source_path = Path(str(document_path)).resolve()
+                if source_path.suffix.casefold() in {".xlsx", ".xlsm"} and source_path.is_relative_to(artifact_root):
+                    try:
+                        workbook = build_xlsx_preview(source_path)
+                    except XlsxPreviewError as error:
+                        log("WARN", f"[dev.source-files] 结构化预览失败 file={name}: {error}")
+                files.append({
+                    "name": str(name),
+                    "run_id": run["id"],
+                    "sheets": ([sheet.get("name") for sheet in workbook.get("sheets") or []]
+                               if workbook else [sheet.get("name") for sheet in info.get("sheets") or [] if sheet.get("name")]),
+                    "preview": preview[:DEV_FILE_PREVIEW_LIMIT],
+                    "truncated": truncated,
+                    "workbook": workbook,
+                })
+            return files
+    finally:
+        connection.close()
+    return []
+
+
 _IMG_INDEX: Dict[str, Any] = {"key": None, "by_stem": {}, "memo": {}}   # 目录 mtime 指纹 + 词干索引 + 单名结果记忆
 
 
@@ -629,6 +781,8 @@ def with_images(payload: Dict[str, Any]) -> Dict[str, Any]:
         for h in g.get("history") or []:
             if isinstance(h, dict):
                 h["images"] = images_for(h)
+        for row in g.get("rows") or []:
+            row["images"] = images_for(row)
     return payload
 
 
@@ -642,15 +796,43 @@ def _kind(body: Dict[str, Any]) -> str:
 
 # ---------------- 业务动作：每个都开自己的连接，多线程安全 ----------------
 
-def act_flat(kind: str, q: Dict[str, str]) -> Dict[str, Any]:
+def act_flat(kind: str, q: Dict[str, str], activity_route: str = "") -> Dict[str, Any]:
     c = conn()
     try:
-        result = manualdb.query(c, manualdb.get_master(c), kind, q)
-        feedback = item_feedback.list_for_entries(c, [row.get("entry_id") for row in result["rows"]])
-        for row in result["rows"]:
+        if kind == "space" and activity_route == SPACE_TABLE_ROUTE and q.get("view") == "source":
+            result = manualdb.query_space_sources(
+                c, manualdb.get_master(c), q,
+                int(q.get("limit") or 3), int(q.get("offset") or 0))
+            flat_rows = [row for group in result.get("groups") or [] for row in group.get("rows") or []]
+        else:
+            result = manualdb.query(c, manualdb.get_master(c), kind, q)
+            flat_rows = result["rows"]
+        feedback = item_feedback.list_for_entries(c, [row.get("entry_id") for row in flat_rows])
+        for row in flat_rows:
             row["feedback"] = feedback.get(row.get("entry_id"), [])
-        record_sales_activity_safe(c, q, "/api/rates" if kind == "rates" else "/api/space", result)
+        record_sales_activity_safe(c, q, activity_route or ("/api/rates" if kind == "rates" else "/api/space"), result)
         return {"ok": True, "feedback_supported": True, **with_images(result)}
+    finally:
+        c.close()
+
+
+def act_space_offers(q: Dict[str, str]) -> Dict[str, Any]:
+    """销售端舱位：同一条现舱每天重播只留一行，并带上该条消息的现舱日期。"""
+    if str(q.get("spot_scope") or "").strip() == "all" and q.get("_role") not in ("admin", "superadmin"):
+        # 历史现舱仅管理员回看；销售端一律按当天现舱口径。
+        q = {key: value for key, value in q.items() if key != "spot_scope"}
+    c = conn()
+    try:
+        master = manualdb.get_master(c)
+        result = manualdb.query_space_offers(c, master, q)
+        offers = decorate_offers(result["rows"], manualdb.today_cn(),
+                                 manualdb.reference_rate_prices(c, master, q))
+        payload = with_images({"rows": offers})
+        record_sales_activity_safe(c, q, SPACE_OFFERS_ROUTE, result)
+        return {"ok": True, "total": result["total"],
+                "record_total": result["record_total"],
+                "limit": result["limit"], "offset": result["offset"],
+                "rows": payload["rows"]}
     finally:
         c.close()
 
@@ -661,6 +843,18 @@ def act_grouped(kind: str, q: Dict[str, str]) -> Dict[str, Any]:
         result = manualdb.query_grouped(c, manualdb.get_master(c), kind, q)
         quotes = [quote for group in result["groups"] for quote in
                   ([group["current"]] if group.get("current") else []) + group.get("history", [])]
+        entry_ids = {entry_id for quote in quotes for entry_id in
+                     [quote.get("entry_id"), *(quote.get("cab_entry_id") or {}).values()] if entry_id}
+        mids = {}
+        if entry_ids:
+            marks = ','.join('?' for _ in entry_ids)
+            mids = {row["entry_id"]: row["mid"] for row in c.execute(
+                f"SELECT entry_id,mid FROM freight_items WHERE entry_id IN ({marks})",
+                sorted(entry_ids)) if row["mid"]}
+        for quote in quotes:
+            quote["mid"] = next((mids[entry_id] for entry_id in
+                                 [quote.get("entry_id"), *(quote.get("cab_entry_id") or {}).values()]
+                                 if mids.get(entry_id)), "")
         feedback = item_feedback.list_for_entries(c, [entry_id for quote in quotes
             for entry_id in [quote.get("entry_id"), *(quote.get("cab_entry_id") or {}).values()]])
         for quote in quotes:
@@ -690,6 +884,14 @@ def act_sales_group_visit(body: Dict[str, Any]) -> Dict[str, Any]:
         c.close()
 
 
+def act_sales_group_history_clear(body: Dict[str, Any]) -> Dict[str, Any]:
+    c = conn()
+    try:
+        return ok(manualdb.clear_sales_group_history(c, body["_actor_id"]))
+    finally:
+        c.close()
+
+
 def act_activity_page_open(body: Dict[str, Any]) -> Dict[str, Any]:
     c = conn()
     try:
@@ -701,7 +903,35 @@ def act_activity_page_open(body: Dict[str, Any]) -> Dict[str, Any]:
 def act_activity_quote_usage(body: Dict[str, Any]) -> Dict[str, Any]:
     c = conn()
     try:
-        return user_activity.record_quote_usage(c, body)
+        result = user_activity.record_quote_usage(c, body)
+        if str(body.get("action") or "") in {
+                "cell_edited", "row_added", "row_removed", "table_cleared",
+                "format_reset", "column_changed"}:
+            subject = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            growth = award_growth_points_safe(
+                c, body, GROWTH_QUOTE_EDIT_EVENT, subject, GROWTH_QUOTE_EDIT_POINTS)
+            if growth:
+                result["growth_award"] = growth
+        return result
+    finally:
+        c.close()
+
+
+def act_activity_interactions(body: Dict[str, Any]) -> Dict[str, Any]:
+    c = conn()
+    try:
+        result = user_activity.record_interactions(c, body)
+        growth = account_growth.award_interactions(c, body)
+        if growth and growth["awarded"]:
+            result["growth_award"] = growth
+            center_token = str(body.get("_center_token") or "")
+            if CFG.get("center_auth_url") and center_token:
+                try:
+                    account_growth.sync_center(c, CFG["center_auth_url"], center_token,
+                                               str(body.get("_actor_id") or ""))
+                except Exception as sync_error:  # noqa: BLE001 - local outbox remains pending
+                    log("WARN", f"中心经验同步待重试 user={body.get('_actor_id')}: {sync_error}")
+        return result
     finally:
         c.close()
 
@@ -743,11 +973,29 @@ def act_feedback_read(q: Dict[str, str]) -> Dict[str, Any]:
 def act_feedback_create(body: Dict[str, Any]) -> Dict[str, Any]:
     c = conn()
     try:
+        stamp = manualdb.now_cn()
         result = item_feedback.create(c, body.get("entry_id"), body.get("changes"),
                                       body.get("expected"), body.get("note"),
-                                      body.get("_actor_id"), body.get("_actor_display"), manualdb.now_cn())
-        log("INFO", f"条目反馈提交 entry_id={result['entry_id']} submission_id={result['submission_id']}")
-        return ok(result)
+                                      body.get("_actor_id"), body.get("_actor_display"), stamp)
+        actor = str(body.get("_actor_display") or body.get("_actor") or "销售")
+        labels = [FEEDBACK_FIELDS.get(field, field) for field in result.get("fields") or []]
+        try:
+            notified = notifications.notify_role(c, "admin", {
+                "actor_id": str(body.get("_actor_id") or ""), "actor_name": actor,
+                "kind": ITEM_FEEDBACK_NOTIFICATION_KIND, "title": "销售提交修改订正",
+                "summary": actor + " 修改了条目 " + result["entry_id"] + "：" + "、".join(labels),
+                "entity_type": "freight_item", "entity_id": result["entry_id"],
+                "payload": {"submission_id": result["submission_id"], "entry_id": result["entry_id"],
+                            "fields": result.get("fields") or []},
+                "dedupe_key": "item-feedback:" + result["submission_id"],
+            }, stamp)
+            c.commit()
+        except Exception as error:  # The saved feedback remains useful even if notification delivery fails.
+            c.rollback()
+            notified = 0
+            log("ERROR", f"条目反馈管理员通知失败 submission_id={result['submission_id']}: {error}")
+        log("INFO", f"条目反馈提交 entry_id={result['entry_id']} submission_id={result['submission_id']} notified={notified}")
+        return ok({**result, "notified": notified})
     finally:
         c.close()
 
@@ -767,6 +1015,16 @@ def act_stats() -> Dict[str, Any]:
     c = conn()
     try:
         return {"ok": True, "backend": CFG["backend"], **manualdb.stats(c)}
+    finally:
+        c.close()
+
+
+def act_content_version() -> Dict[str, Any]:
+    c = conn()
+    try:
+        data = manualdb.content_version(c)
+        data["web_version"] = web_page_version(HERE / "web")
+        return ok(data)
     finally:
         c.close()
 
@@ -820,15 +1078,53 @@ def act_options() -> Dict[str, Any]:
         c.close()
 
 
-def act_bootstrap(role: str = "") -> Dict[str, Any]:
+def prewarm_bootstrap_caches() -> None:
+    """服务启动后先把候选值、统计和账号列表算好，首个登录不再等这几条全表扫描。"""
+    try:
+        act_bootstrap(ROLE_SUPERADMIN)
+    except Exception as error:  # noqa: BLE001 - 预热失败不影响服务启动
+        log("WARN", f"启动预热失败：{error}")
+
+
+def _collect_options() -> Dict[str, Any]:
     c = conn()
     try:
-        return {"ok": True,
-                "operators": [o for o in manualdb.list_operators(c) if o.get("active")] if role in ADMIN_ROLES else [],
-                "chatGroups": [g for g in manualdb.list_chat_groups(c) if g.get("active")],
-                "options": manualdb.options(c), "stats": manualdb.stats(c)}
+        return manualdb.options(c)
     finally:
         c.close()
+
+
+def _collect_stats(options: Dict[str, Any]) -> Dict[str, Any]:
+    c = conn()
+    try:
+        return manualdb.stats(c, options)
+    finally:
+        c.close()
+
+
+def _collect_chat_groups() -> List[Dict[str, Any]]:
+    c = conn()
+    try:
+        return [g for g in manualdb.list_chat_groups(c) if g.get("active")]
+    finally:
+        c.close()
+
+
+def _bootstrap_payload(role: str) -> Dict[str, Any]:
+    options = _cached_dashboard(("options",), _collect_options, OPTIONS_CACHE_SECONDS)
+    stats = _cached_dashboard(("stats",), lambda: _collect_stats(options), DASHBOARD_CACHE_SECONDS)
+    operators = []
+    if role in ADMIN_ROLES:
+        operators = [o for o in act_operators()["rows"] if o.get("active")]
+    return {"ok": True, "operators": operators,
+            "chatGroups": _cached_dashboard(("chat-groups",), _collect_chat_groups, DASHBOARD_CACHE_SECONDS),
+            "options": options, "stats": stats,
+            "features": {"advanced_query": True, "space_table_admin_route": True},
+            "version": NAVIGATOR_APP_VERSION}
+
+
+def act_bootstrap(role: str = "") -> Dict[str, Any]:
+    return _bootstrap_payload(role)
 
 
 def act_master(full: bool) -> Dict[str, Any]:
@@ -839,16 +1135,21 @@ def act_master(full: bool) -> Dict[str, Any]:
         c.close()
 
 
-def act_operators() -> Dict[str, Any]:
+def _collect_operator_rows() -> List[Dict[str, Any]]:
     c = conn()
     try:
         people = confirmed_people()
         rows = manualdb.list_operators(c)
         for row in rows:
             row["confirmed_roster_groups"] = people.get(row.get("publisher_name") or row["name"], [])
-        return {"ok": True, "rows": rows}
+        return rows
     finally:
         c.close()
+
+
+def act_operators() -> Dict[str, Any]:
+    rows = _cached_dashboard(("operator-rows",), _collect_operator_rows, OPERATORS_CACHE_SECONDS)
+    return {"ok": True, "rows": rows}
 
 
 def act_chat_groups() -> Dict[str, Any]:
@@ -905,6 +1206,7 @@ def act_revise(body: Dict[str, Any]) -> Dict[str, Any]:
         if res.get("ok"):
             log("INFO", f"revise {kind}{'->' + str(record_type) if record_type else ''} {str(key)[:12]} → {res['revised']} 行，"
                         f"{len(res['changes'])} 处变动")
+            clear_dashboard_cache()
         return res
     finally:
         c.close()
@@ -921,6 +1223,7 @@ def act_update(body: Dict[str, Any]) -> Dict[str, Any]:
     c = conn()
     try:
         res = manualdb.update_record(c, kind, key, fields)
+        clear_dashboard_cache()
         return {"ok": True, "table": kind, **res} if res["updated"] \
             else {"ok": False, "error": "record not found", "table": kind, **res}
     finally:
@@ -935,6 +1238,8 @@ def act_delete(body: Dict[str, Any]) -> Dict[str, Any]:
     c = conn()
     try:
         n = manualdb.delete_record(c, kind, key)
+        if n:
+            clear_dashboard_cache()
         log("WARN", f"删除记录 table={kind} key={str(key)[:12]}（不可撤销）")
         return {"ok": True, "table": kind, "deleted": n} if n \
             else {"ok": False, "error": "record not found"}
@@ -946,7 +1251,10 @@ def act_master_save(body: Dict[str, Any]) -> Dict[str, Any]:
     c = conn()
     try:
         res = manualdb.master_save(c, body.get("table"), body.get("row") or {})
+        res["pending_revalidation"] = manualdb.revalidate_pending_after_master_change(
+            c, body.get("table"), res.get("key") or "")
         log("INFO", f"主数据 {body.get('table')} {res['action']} {res['key']}")
+        clear_dashboard_cache()
         return res
     finally:
         c.close()
@@ -960,7 +1268,9 @@ def act_master_delete(body: Dict[str, Any]) -> Dict[str, Any]:
         key = str((body.get(pk) if pk else None) or body.get("key") or "").strip()
         res = manualdb.master_delete(c, table, key)
         if res["ok"]:
+            res["pending_revalidation"] = manualdb.revalidate_pending_after_master_change(c, table, key)
             log("INFO", f"删除主数据 {table} {key}")
+            clear_dashboard_cache()
         return res
     finally:
         c.close()
@@ -990,6 +1300,7 @@ def act_operator_save(body: Dict[str, Any]) -> Dict[str, Any]:
         if password:
             account_selfservice.resolve_requests(c, res["name"], str(body.get("_actor") or "admin"), manualdb.now_cn())
         c.commit()  # 改密码/停用/改角色后强制重新登录
+        clear_dashboard_cache()
         return {"ok": True, **res, "sessions_revoked": revoked}
     finally:
         c.close()
@@ -1000,6 +1311,7 @@ def act_chat_group_save(body: Dict[str, Any]) -> Dict[str, Any]:
     try:
         r = manualdb.save_chat_group(c, body)
         manualdb.invalidate_master()      # 群的默认起运港参与归一兜底
+        clear_dashboard_cache()
         return {"ok": True, **r}
     finally:
         c.close()
@@ -1255,12 +1567,6 @@ def act_candidates_approve(body: Dict[str, Any]) -> Dict[str, Any]:
                              f"（{ci.get('kind')}，候选#{cand_id} 批准 by {reviewer}）")
             # P3-B2：同步把写法写进缩写表（机器可读强约束，AI 下轮直读直写）
             _append_spec_abbrev(group, ci.get("alias"), ci.get("suggested_target"), ci.get("kind"))
-        if res.get("ok"):
-            growth = award_growth_safe(c, body, GROWTH_GOVERNANCE_EVENT,
-                                       [(GROWTH_GOVERNANCE_ITEM_EVENT, f"candidate:{cand_id}",
-                                         GROWTH_GOVERNANCE_POINTS)])
-            if growth and growth["awarded"]:
-                res["growth_award"] = growth
         return res
     finally:
         c.close()
@@ -1277,9 +1583,6 @@ def act_candidates_reject(body: Dict[str, Any]) -> Dict[str, Any]:
         res = manualdb.candidates_reject(c, cand_id, reviewer, note)
         if res.get("ok"):
             log("INFO", f"候选 #{cand_id} 驳回 by {reviewer}")
-            growth = award_growth_safe(c, body, GROWTH_GOVERNANCE_EVENT)
-            if growth and growth["awarded"]:
-                res["growth_award"] = growth
         return res
     finally:
         c.close()
@@ -1445,6 +1748,7 @@ def act_named_delete(table: str) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
                 c.execute("DELETE FROM auth_sessions WHERE operator_name=?", (name,))
                 c.commit()
             manualdb.invalidate_master()
+            clear_dashboard_cache()
             log("WARN", f"删除 {table} {name}")
             return {"ok": bool(n), "deleted": n} if n else {"ok": False, "error": "not found"}
         finally:
@@ -1458,7 +1762,9 @@ def act_groups_import(body: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("请内联传 groups 数组")
     c = conn()
     try:
-        return {"ok": True, **manualdb.import_chat_groups(c, groups)}
+        result = {"ok": True, **manualdb.import_chat_groups(c, groups)}
+        clear_dashboard_cache()
+        return result
     finally:
         c.close()
 
@@ -1474,6 +1780,7 @@ def act_sync(body: Dict[str, Any]) -> Dict[str, Any]:
     try:
         n = manualdb.sync_rows(c, table, rows)
         log("INFO", f"sync {table} {n} 条")
+        clear_dashboard_cache()
         return {"ok": True, "table": table, "accepted": n}
     finally:
         c.close()
@@ -1681,16 +1988,10 @@ def act_pending_approve_all(body: Dict[str, Any]) -> Dict[str, Any]:
                                            str(body.get("kind") or ""),
                                            str(body.get("_actor") or body.get("reviewed_by") or ""), viewer=body.get("_scope_viewer") or "")
         approval_seconds = time.monotonic() - started
-        if res.get("approved"):
-            subjects = [(GROWTH_APPROVAL_EVENT, f"pending:{pid}", GROWTH_APPROVAL_POINTS)
-                        for pid in res.get("approved_ids", [])]
-            growth = award_growth_safe(c, body, GROWTH_REVIEW_EVENT, subjects,
-                                       activity_daily_cap=None)
-            if growth and growth["awarded"]:
-                res["growth_award"] = growth
         res["elapsed_seconds"] = round(time.monotonic() - started, 3)
         log("INFO", f"一键放行：命中 {res['total']} 条，成功 {res['approved']} 条/{res['approved_groups']} 组，"
                     f"跳过 {len(res['skipped'])}，审批 {approval_seconds:.3f}s，总计 {res['elapsed_seconds']:.3f}s")
+        clear_dashboard_cache()
         return res
     finally:
         c.close()
@@ -1706,11 +2007,10 @@ def act_pending_approve(body: Dict[str, Any]) -> Dict[str, Any]:
                                        str(body.get("_actor") or body.get("reviewed_by") or ""), viewer=body.get("_scope_viewer") or "")
         if res.get("ok"):
             log("INFO", f"待审核放行 id={pid} kind={res['kind']}")
-            corrected = bool(res.get("audit_diffs"))
-            growth = award_growth_safe(c, body, GROWTH_REVIEW_EVENT, [(
-                GROWTH_CORRECTION_EVENT if corrected else GROWTH_APPROVAL_EVENT,
-                f"pending:{pid}", GROWTH_CORRECTION_POINTS if corrected else GROWTH_APPROVAL_POINTS)])
-            if growth and growth["awarded"]:
+            clear_dashboard_cache()
+            growth = award_growth_points_safe(
+                c, body, GROWTH_APPROVAL_EVENT, f"pending:{pid}", GROWTH_APPROVAL_POINTS)
+            if growth:
                 res["growth_award"] = growth
         return res
     finally:
@@ -1731,6 +2031,7 @@ def act_pending_update(body: Dict[str, Any]) -> Dict[str, Any]:
         if res.get("ok"):
             log("INFO", f"待审核编辑 id={pid} kind={res.get('kind')} check={res.get('check_status')} "
                         f"action={res.get('action')} by={actor or 'anon'} edits={res.get('edits_recorded', 0)}")
+            clear_dashboard_cache()
             for rj in (res.get("rejected") or []):    # 看着像改成功了，其实被回退：必须留痕
                 log("WARN", f"强匹配回退 id={pid} {rj.get('field')}「{rj.get('input')}」未写入，"
                             f"保留原值「{rj.get('kept')}」by={actor or 'anon'}")
@@ -1788,9 +2089,6 @@ def act_pending_reject(body: Dict[str, Any]) -> Dict[str, Any]:
                                       str(body.get("_actor") or body.get("reviewed_by") or ""))
         if res.get("ok"):
             log("WARN", f"待审核驳回（移入驳回日志）id={pid}")
-            growth = award_growth_safe(c, body, GROWTH_REVIEW_EVENT)
-            if growth and growth["awarded"]:
-                res["growth_award"] = growth
         return res
     finally:
         c.close()
@@ -1835,19 +2133,21 @@ def act_pending_approve_group(body: Dict[str, Any]) -> Dict[str, Any]:
                                                  kind=kind, reviewed_by=reviewer, viewer=body.get("_scope_viewer") or "")
         log("INFO", f"合并视图整组放行 kind={kind} 放行={len(res.get('approved', []))} "
                     f"跳过={len(res.get('skipped', []))} by={reviewer or 'anon'}")
-        subjects = []
+        clear_dashboard_cache()
+        approved_ids = []
         for item in res.get("approved", []):
             item_result = item.get("res") or {}
             if not item_result.get("ok"):
                 continue
-            corrected = bool(item_result.get("audit_diffs"))
-            subjects.append((GROWTH_CORRECTION_EVENT if corrected else GROWTH_APPROVAL_EVENT,
-                             f"pending:{item['id']}",
-                             GROWTH_CORRECTION_POINTS if corrected else GROWTH_APPROVAL_POINTS))
+            approved_ids.append(int(item["id"]))
         payload = {"ok": True, **res}
-        if subjects:
-            growth = award_growth_safe(c, body, GROWTH_REVIEW_EVENT, subjects)
-            if growth and growth["awarded"]:
+        if approved_ids:
+            subject = "batch:" + hashlib.sha256(
+                ",".join(str(pid) for pid in sorted(approved_ids)).encode("ascii")).hexdigest()[:24]
+            growth = award_growth_points_safe(
+                c, body, GROWTH_GROUP_APPROVAL_EVENT, subject,
+                len(approved_ids) * GROWTH_GROUP_APPROVAL_POINTS)
+            if growth:
                 payload["growth_award"] = growth
         return payload
     finally:
@@ -1873,28 +2173,39 @@ def act_pending_reject_group(body: Dict[str, Any]) -> Dict[str, Any]:
             res = manualdb.reject_pending_group(c, group_key, kind=kind, note=note, reviewed_by=reviewer)
         log("WARN", f"合并视图整组驳回 kind={kind} 组数={len(res.get('rejected', []))}")
         payload = {"ok": True, **res}
-        if res.get("rejected"):
-            growth = award_growth_safe(c, body, GROWTH_REVIEW_EVENT)
-            if growth and growth["awarded"]:
-                payload["growth_award"] = growth
         return payload
     finally:
         c.close()
 
 
 def act_agent_pending_suppress(body: Dict[str, Any]) -> Dict[str, Any]:
-    """Move only awaiting Agent rows from non-publisher identities to reject log."""
+    """撤回待审核里的 Agent 行：身份过滤或跨群重复保留最新后的旧消息。"""
     ids = body.get("ids")
-    if not isinstance(ids, list) or not ids or any(type(pid) is not int or pid <= 0 for pid in ids):
+    message_ids = body.get("message_ids")
+    if ids is not None and (not isinstance(ids, list) or not ids or any(type(pid) is not int or pid <= 0 for pid in ids)):
         raise ValueError("ids must be a non-empty list of positive integers")
+    if ids is None and (not isinstance(message_ids, list) or not message_ids
+                        or any(not str(mid).strip() for mid in message_ids)):
+        raise ValueError("ids or message_ids required")
     note = str(body.get("note") or "").strip()
-    if not note.startswith("publisher-filter:"):
-        raise ValueError("publisher-filter note required")
+    if not note.startswith(("publisher-filter:", "duplicate-newest:")):
+        raise ValueError("publisher-filter or duplicate-newest note required")
     audit = str(body.get("identity_audit") or "").strip()
     if not audit:
         raise ValueError("identity audit reference required")
     c = conn()
     try:
+        if ids is None:
+            found = []
+            for mid in message_ids:
+                for row in c.execute(
+                        "SELECT id FROM pending_records WHERE payload LIKE ? AND origin='agent' "
+                        "AND review_status='awaiting' AND kind=? ORDER BY id",
+                        ("%" + str(mid) + "%", str(body.get("kind") or "rates"))).fetchall():
+                    found.append(row["id"])
+            ids = list(dict.fromkeys(found))
+            if not ids:
+                return {"ok": True, "rejected": [], "skipped": [], "matched": 0}
         marks = ",".join("?" for _ in ids)
         rows = c.execute(f"SELECT id,origin,review_status FROM pending_records WHERE id IN ({marks})", ids).fetchall()
         if len(rows) != len(set(ids)) or any(r["origin"] != "agent" or r["review_status"] != "awaiting" for r in rows):
@@ -1902,7 +2213,7 @@ def act_agent_pending_suppress(body: Dict[str, Any]) -> Dict[str, Any]:
         res = manualdb.reject_pending_ids(c, ids, kind=str(body.get("kind") or "rates"),
                                           note=note + " audit=" + audit,
                                           reviewed_by=str(body.get("_actor") or "agent"))
-        log("WARN", f"航管身份过滤驳回 {len(res.get('rejected', []))} 条")
+        log("WARN", f"待审核撤回 {len(res.get('rejected', []))} 条 note={note[:40]}")
         return {"ok": True, **res}
     finally:
         c.close()
@@ -1956,7 +2267,7 @@ def act_pending_delete(body: Dict[str, Any]) -> Dict[str, Any]:
     c = conn()
     try:
         if ids is not None:
-            res = manualdb.delete_pending_ids(c, ids, kind=str(body.get("kind") or ""), force=force)
+            res = manualdb.delete_pending_ids(c, ids, force=force)
         else:
             res = manualdb.delete_pending(c, pid, force=force)
         if res.get("ok"):
@@ -1968,6 +2279,8 @@ def act_pending_delete(body: Dict[str, Any]) -> Dict[str, Any]:
 
 GET_ROUTES: Dict[str, Callable[[Dict[str, str]], Dict[str, Any]]] = {
     "/api/stats": lambda q: act_stats(),
+    CONTENT_VERSION_ROUTE: lambda q: act_content_version(),
+    DEV_SOURCE_FILES_ROUTE: lambda q: ok({"files": dev_source_files(q.get("message_id") or "")}),
     "/api/options": lambda q: act_options(),
     "/api/bootstrap": lambda q: act_bootstrap(q.get("_role") or ""),
     "/api/master": lambda q: act_master(q.get("full") == "1"),
@@ -1976,6 +2289,8 @@ GET_ROUTES: Dict[str, Callable[[Dict[str, str]], Dict[str, Any]]] = {
     "/api/export": lambda q: act_export(),
     "/api/rates": lambda q: act_flat("rates", q),
     "/api/space": lambda q: act_flat("space", q),
+    SPACE_OFFERS_ROUTE: act_space_offers,
+    SPACE_TABLE_ROUTE: lambda q: act_flat("space", q, SPACE_TABLE_ROUTE),
     "/api/rates_grouped": lambda q: act_grouped("rates", q),
     "/api/space_grouped": lambda q: act_grouped("space", q),
     SALES_GROUP_SUMMARY_ROUTE: act_sales_groups,
@@ -1998,13 +2313,30 @@ COMPANY_CREDENTIAL_STORE = CompanyCredentialStore()
 COMPANY_TOKEN_REFRESHER = CompanyTokenRefresher(COMPANY_CREDENTIAL_STORE, logger=log)
 def company_mapping_master(connection):
     master = manualdb.get_master(connection)
-    return {"ports": master.ports, "carriers": master.carriers}
+    return {"ports": master.ports, "port_groups": master.group_rows, "carriers": master.carriers}
 
 
 COMPANY_RATE_RUNTIME = CompanyRateRuntime(conn, credential_provider=COMPANY_CREDENTIAL_STORE.credentials,
                                        master_provider=company_mapping_master)
 COMPANY_RATE_GET, COMPANY_RATE_POST = build_company_rate_routes(COMPANY_RATE_RUNTIME)
 GET_ROUTES.update(COMPANY_RATE_GET)
+GET_ROUTES.update(build_sales_port_habit_routes(conn))
+QUOTE_SUGGESTION_GET, QUOTE_SUGGESTION_POST = build_quote_suggestion_routes(conn, manualdb.now_cn, log)
+GET_ROUTES.update(QUOTE_SUGGESTION_GET)
+ROUTE_UPDATE_GET, ROUTE_UPDATE_POST = build_route_update_routes(conn)
+GET_ROUTES.update(ROUTE_UPDATE_GET)
+def presence_content_version():
+    connection = conn()
+    try:
+        return manualdb.content_version(connection)
+    finally:
+        connection.close()
+
+
+PRESENCE_REGISTRY = PresenceRegistry()
+PRESENCE_GET, PRESENCE_POST = build_presence_routes(
+    PRESENCE_REGISTRY, HERE / 'web', presence_content_version)
+GET_ROUTES.update(PRESENCE_GET)
 COMPANY_CREDENTIAL_GET, COMPANY_CREDENTIAL_POST = build_company_credential_routes(
     COMPANY_CREDENTIAL_STORE, COMPANY_TOKEN_REFRESHER)
 GET_ROUTES.update(COMPANY_CREDENTIAL_GET)
@@ -2086,6 +2418,51 @@ PROFILE_GET, PROFILE_POST = build_profile_routes(
     lambda session, ip: account_selfservice.profile(conn, session, ip),
     lambda session, ip, body: account_selfservice.save_profile(conn, session, ip, body))
 
+
+def partner_credential_read(user_id: str) -> Dict[str, Any]:
+    if not user_id:
+        raise PermissionError("请先登录")
+    c = conn()
+    try:
+        return partner_api_store.list_credentials(c, user_id)
+    finally:
+        c.close()
+
+
+def partner_credential_change(user_id: str, request: Dict[str, str]) -> Dict[str, Any]:
+    if not user_id:
+        raise PermissionError("请先登录")
+    c = conn()
+    try:
+        result = partner_api_store.change_credential(c, user_id, request, manualdb.now_cn())
+        log("INFO", f"合作伙伴接口密钥变更 user={user_id} action={request['action']}")
+        return result
+    finally:
+        c.close()
+
+
+PARTNER_CREDENTIAL_GET, PARTNER_CREDENTIAL_POST = build_partner_credential_routes(
+    partner_credential_read, partner_credential_change)
+GET_ROUTES.update(PARTNER_CREDENTIAL_GET)
+
+
+def partner_api_admin_overview(query: Dict[str, str]) -> Dict[str, Any]:
+    if not partner_api_routes.rules.admin_overview_allowed(query.get("_actor") or ""):
+        raise PermissionError("仅指定管理员可查看接口运行总览")
+    try:
+        days = int(query.get("days") or 30)
+    except (TypeError, ValueError) as error:
+        raise ValueError("days must be an integer") from error
+    c = conn()
+    try:
+        hide_admin = str(query.get("hide_admin") or "1") != "0"
+        return partner_api_store.admin_overview(c, days, hide_admin=hide_admin)
+    finally:
+        c.close()
+
+
+GET_ROUTES[PARTNER_ADMIN_OVERVIEW_ROUTE] = partner_api_admin_overview
+
 ACCOUNT_GET, ACCOUNT_POST = build_account_routes(
     lambda body: account_selfservice.register(conn, password_hash, manualdb.now_cn, body),
     lambda body: account_selfservice.forgot(conn, manualdb.now_cn, body),
@@ -2099,10 +2476,12 @@ GET_ROUTES.update(PUBLISHER_GET)
 POST_ROUTES: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     **PUBLISHER_POST,
     SALES_GROUP_VISIT_ROUTE: act_sales_group_visit,
+    SALES_GROUP_HISTORY_CLEAR_ROUTE: act_sales_group_history_clear,
     FEEDBACK_ROUTE: act_feedback_create,
     FEEDBACK_DISMISS_ROUTE: act_feedback_dismiss,
     ACTIVITY_PAGE_OPEN_ROUTE: act_activity_page_open,
     ACTIVITY_QUOTE_USAGE_ROUTE: act_activity_quote_usage,
+    ACTIVITY_INTERACTIONS_ROUTE: act_activity_interactions,
     "/api/push": act_push,
     "/api/validate": act_validate,
     "/api/record/update": act_update,
@@ -2117,8 +2496,6 @@ POST_ROUTES: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     "/api/candidates/approve": act_candidates_approve,
     "/api/candidates/reject": act_candidates_reject,
     "/api/candidates/scan": act_candidates_scan,
-    "/api/operator/save": act_operator_save,
-    "/api/operator/delete": act_named_delete("operators"),
     "/api/chat-group/save": act_chat_group_save,
     "/api/chat-group/delete": act_named_delete("chat_groups"),
     "/api/chat-groups/import": act_groups_import,
@@ -2142,12 +2519,17 @@ POST_ROUTES: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
     PENDING_REJECT_GROUP_ROUTE: act_pending_reject_group,
     AGENT_PENDING_SUPPRESS_ROUTE: act_agent_pending_suppress,
 }
+POST_ROUTES.update(PARTNER_CREDENTIAL_POST)
+POST_ROUTES.update(PRESENCE_POST)
+POST_ROUTES.update(ROUTE_UPDATE_POST)
+POST_ROUTES.update(QUOTE_SUGGESTION_POST)
 POST_ROUTES.update(COMPANY_RATE_POST)
 POST_ROUTES.update(COMPANY_CREDENTIAL_POST)
 POST_ROUTES.update(build_release_post_routes(DEPLOYMENT_SETTINGS))
 POST_ROUTES.update(NOTICE_POST)
 POST_ROUTES.update(MESSAGE_BOARD_POST)
 POST_ROUTES.update(NOTIFICATION_POST)
+POST_ROUTES.update(build_quote_delivery_routes(dingtalk_delivery.send_to_self, log))
 from transport.master_resolution_routes import build_master_resolution_routes
 POST_ROUTES.update(build_master_resolution_routes(conn, manualdb.get_master))
 
@@ -2183,7 +2565,12 @@ class FreightHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, *args, **kwargs):
         self.work_slots = BoundedSemaphore(HTTP_MAX_ACTIVE_REQUESTS)
+        self.live_revisions = LiveRevisionBroker(conn, log)
         super().__init__(*args, **kwargs)
+
+    def server_close(self):
+        self.live_revisions.stop()
+        super().server_close()
 
     def process_request_thread(self, request, client_address):
         with self.work_slots:
@@ -2231,7 +2618,7 @@ class Handler(BaseHTTPRequestHandler):
             api_monitor.record_request(
                 connection, context["request_id"], context["method"], context["path"],
                 status_code, round((time.monotonic() - context["started"]) * 1000),
-                identity.get("user_id"), identity.get("role", ""), self.client_address[0],
+                identity.get("user_id"), identity.get("role", ""), self._client_ip(),
             )
         except Exception as error:  # noqa: BLE001 - telemetry must not change the user response
             log("WARN", f"接口监控记录失败 {context['method']} {context['path']}: {type(error).__name__}")
@@ -2245,13 +2632,24 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: bytes, ctype: str, headers: Dict[str, str] | None = None) -> None:
         self._record_api_response(code)
         try:
+            response_headers = self._response_headers(headers)
+            lower_headers = {str(key).lower(): value for key, value in response_headers.items()}
+            accepts_gzip = "gzip" in str(getattr(self, "headers", {}).get("Accept-Encoding", "")).lower()
+            compressible = ctype.startswith(("text/", "application/json", "application/javascript", "image/svg+xml"))
+            if (len(body) >= 1024 and accepts_gzip and compressible
+                    and "content-encoding" not in lower_headers):
+                compressed = gzip.compress(body, compresslevel=6)
+                if len(compressed) < len(body):
+                    body = compressed
+                    response_headers["Content-Encoding"] = "gzip"
+                    response_headers["Vary"] = "Accept-Encoding"
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
-            for k, value in self._response_headers(headers).items():
+            for k, value in response_headers.items():
                 for item in value if isinstance(value, (list, tuple)) else [value]:
                     self.send_header(k, item)
             self.end_headers()
@@ -2265,12 +2663,32 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send_file(self, path: Path, ctype: str, headers: Dict[str, str] | None = None,
                    head_only: bool = False) -> None:
-        self._record_api_response(200)
+        total = path.stat().st_size
+        try:
+            byte_range = parse_single_byte_range(getattr(self, "headers", {}).get("Range"), total)
+        except InvalidByteRange:
+            self._record_api_response(416)
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{total}")
+            self.send_header("Content-Length", "0")
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            return
+        status = 206 if byte_range else 200
+        self._record_api_response(status)
         try:
             with path.open("rb") as source:
-                self.send_response(200)
+                start, end = byte_range or (0, total - 1)
+                length = max(0, end - start + 1)
+                if byte_range:
+                    source.seek(start)
+                self.send_response(status)
                 self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(path.stat().st_size))
+                self.send_header("Content-Length", str(length))
+                if not any(key.lower() == "accept-ranges" for key in (headers or {})):
+                    self.send_header("Accept-Ranges", "bytes")
+                if byte_range:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
                 if not any(key.lower() == "cache-control" for key in (headers or {})):
                     self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -2280,7 +2698,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.send_header(key, item)
                 self.end_headers()
                 if not head_only:
-                    shutil.copyfileobj(source, self.wfile, length=1024 * 1024)
+                    remaining = length
+                    while remaining > 0:
+                        chunk = source.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return  # The client disconnected while downloading.
 
@@ -2344,7 +2768,14 @@ class Handler(BaseHTTPRequestHandler):
         if not CFG.get("center_auth_url"):
             return None
         token = self._center_token()
-        return center_auth.account_profile(CFG["center_auth_url"], token) if token else None
+        if not token:
+            return None
+        try:
+            return center_auth.account_profile(CFG["center_auth_url"], token)
+        except center_auth.CenterAuthError as error:
+            # 账号资料只是云端补充信息；短时 401/超时不能拖垮本地页面。
+            log("WARN", f"云端账号资料暂不可用，已使用本地数据：{error}")
+            return None
 
     def _sync_growth_center(self, session: Dict[str, Any]) -> None:
         token = self._center_token()
@@ -2497,6 +2928,13 @@ class Handler(BaseHTTPRequestHandler):
             trusted_proxy_https=os.environ.get("NAVIGATOR_TRUSTED_PROXY_HTTPS") == "1",
         )
 
+    def _client_ip(self):
+        return request_client_ip(
+            self.client_address[0],
+            self.headers.get("X-Forwarded-For", ""),
+            trusted_proxy=os.environ.get("NAVIGATOR_TRUSTED_PROXY_HTTPS") == "1",
+        )
+
     def _bearer(self):
         header = self.headers.get("Authorization", "")
         if not header.startswith("Bearer ") or not header[7:].strip():
@@ -2560,6 +2998,11 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
         return self._send(200, fp.read_bytes(), ctype)
 
+    def _live_revision_snapshot(self, session: Dict[str, Any], role: str) -> None:
+        broker = self.server.live_revisions
+        user_id = str(session.get("user_id") or "")
+        return self._json(200, ok(broker.snapshot(role, user_id)))
+
     def log_message(self, fmt, *args) -> None:
         pass     # 逐请求日志关掉，动作留痕走 log()
 
@@ -2568,6 +3011,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:
         p = urlparse(self.path).path
+        if p == ACTUATOR_INFO_PATH:
+            return self._send(200, b"", "application/json; charset=utf-8")
         if self._serve_download(p, head_only=True):
             return
         self._send(404, b"", "text/plain")
@@ -2584,11 +3029,25 @@ class Handler(BaseHTTPRequestHandler):
             bearer_request = bool(self.headers.get("Authorization"))
             if (bearer_request or p.startswith('/api/prospector/')) and not self._prospector_transport_allowed():
                 return self._json(403, fail("HTTPS required outside private LAN", "https_required"))
+            if partner_api_routes.matches(p):
+                c = conn()
+                try:
+                    status, result = partner_api_routes.handle_get(
+                        c, p, q, self.headers.get("Authorization", ""),
+                        client_ip=self._client_ip(), log=log)
+                finally:
+                    c.close()
+                return self._json(status, result)
             if p == CENTER_NAVIGATOR_DASHBOARD_ROUTE:
                 if not bearer_request:
                     return self._json(401, fail("login required", "unauthenticated"))
                 return self._json(200, act_center_navigator_dashboard(self.headers.get("Authorization", "")[7:].strip()))
-            if bearer_request and not prospector_read_allowed("GET", p):
+            scheme, _, bearer_token = self.headers.get("Authorization", "").partition(" ")
+            agent_bearer_valid = bool(
+                CFG.get("agent_api_token") and scheme.lower() == "bearer" and bearer_token
+                and secrets.compare_digest(bearer_token, CFG["agent_api_token"])
+            )
+            if bearer_request and not agent_bearer_valid and not prospector_read_allowed("GET", p):
                 return self._json(403, fail("read-only device authorization", "forbidden"))
             if p == PROSPECTOR_AUTHORIZE:
                 authorization_params(q)
@@ -2596,13 +3055,36 @@ class Handler(BaseHTTPRequestHandler):
             if p in ("/", "/index.html"):
                 return self._send(200, (HERE / "web" / "index.html").read_bytes(),
                                   "text/html; charset=utf-8")
-            if p in ('/assets/admin-terminal.js','/assets/admin-terminal.css'):
+            if p.startswith('/assets/views/'):
+                name = p.removeprefix('/assets/views/')
+                if name not in ROLE_VIEW_ASSETS:
+                    return self._json(404, fail('view not found', 'not_found'))
+                return self._send(200, (HERE / 'web' / 'views' / name).read_bytes(),
+                                  'text/html; charset=utf-8')
+            if p in ('/assets/tutorials.js','/assets/tutorials.css',
+                     '/assets/route-updates.js','/assets/route-updates.css','/assets/sales-query-tips.css'):
                 asset = HERE / 'web' / p.rsplit('/',1)[-1]
                 return self._send(200,asset.read_bytes(),'application/javascript; charset=utf-8' if p.endswith('.js') else 'text/css; charset=utf-8')
+            if p in ('/assets/admin-terminal.js', '/assets/admin-terminal.css'):
+                asset = HERE / 'web' / p.rsplit('/', 1)[-1]
+                return self._send(200, asset.read_bytes(),
+                                  'application/javascript; charset=utf-8' if p.endswith('.js') else 'text/css; charset=utf-8')
             if p in ('/assets/notices.js', '/assets/notices.css', '/assets/notice-icons.svg'):
                 name = p.rsplit('/', 1)[1]
                 mime = 'image/svg+xml' if name.endswith('.svg') else 'text/javascript' if name.endswith('.js') else 'text/css'
                 return self._send(200, (HERE / 'web' / name).read_bytes(), mime + '; charset=utf-8')
+            if p == PARTNER_DOCS_ROUTE:
+                return self._send(200, (HERE / 'web' / 'partner-api-docs.html').read_bytes(),
+                                  'text/html; charset=utf-8')
+            if p.startswith(NOTICE_WEEKLY_IMAGE_PREFIX):
+                if not re.fullmatch(NOTICE_WEEKLY_IMAGE_PATTERN, p):
+                    return self._json(404, fail('image not found', 'not_found'))
+                name = p.removeprefix(NOTICE_WEEKLY_IMAGE_PREFIX)
+                asset = HERE / 'web' / 'notice-weekly' / name
+                if not asset.is_file():
+                    return self._json(404, fail('image not found', 'not_found'))
+                return self._send_file(asset, 'image/png',
+                                       {'Cache-Control': 'public, max-age=31536000, immutable'})
             if p.startswith('/assets/fonts/'):
                 name = p.removeprefix('/assets/fonts/')
                 if name not in FONT_ASSETS:
@@ -2618,6 +3100,10 @@ class Handler(BaseHTTPRequestHandler):
                 if name not in {avatar_id + '.png' for avatar_id in ACCOUNT_AVATAR_ALL_IDS}:
                     return self._json(404, fail('avatar not found', 'not_found'))
                 return self._send(200, (HERE / 'web' / 'avatars' / name).read_bytes(), 'image/png')
+            if p == ACTUATOR_INFO_PATH:
+                return self._json(200, {"status": "UP"})
+            if p == ACTUATOR_PROMETHEUS_PATH:
+                return self._send(200, PROMETHEUS_BODY, "text/plain; version=0.0.4; charset=utf-8")
             if p in (MESSAGE_BOARD_ROUTE, MESSAGE_BOARD_CREATE_ROUTE) and not CFG.get("dev_mode"):
                 return self._json(404, fail("not found", "not_found"))
             if p == "/api/local-token":
@@ -2627,28 +3113,35 @@ class Handler(BaseHTTPRequestHandler):
             if p == LIVENESS_ROUTE:
                 return self._json(200, ok({"status": "ok", "backend": CFG["backend"]}))
             if p.startswith("/api/") or p.startswith("/images/"):
-                session = self._bearer() if bearer_request else self._session(
+                session = None if agent_bearer_valid else self._bearer() if bearer_request else self._session(
                     cache_auth=p in CENTER_AUTH_CACHED_READ_ROUTES)
                 q = {k: v for k, v in q.items() if not k.startswith('_')}
-                if bearer_request:
+                if bearer_request and not agent_bearer_valid:
                     q['_client_app'] = 'prospector'
                     if q.get('activity') == 'intentional':
                         q['query_id'] = query_identity(q.get('query_id'))
-                agent = not bearer_request and bool(CFG["token"] and self.headers.get("x-push-token", "") == CFG["token"])
+                agent = agent_bearer_valid or (not bearer_request and bool(
+                    CFG["token"] and self.headers.get("x-push-token", "") == CFG["token"]))
                 if agent:
                     self._set_api_monitor_identity({"role": "agent"})
-                permission = ok({"principal": session["role"]}) if bearer_request else authorize("GET", p, session["role"] if session else None, agent)
+                permission = (ok({"principal": "agent"}) if agent_bearer_valid
+                              else ok({"principal": session["role"]}) if bearer_request
+                              else authorize("GET", p, session["role"] if session else None, agent))
                 if not permission["ok"]:
                     return self._json(401 if permission["code"] == "unauthenticated" else 403, permission)
                 principal = permission["data"]["principal"]
                 if session and session.get('must_change_password'):
                     return self._json(403,fail('请先修改登录密码',PASSWORD_CHANGE_REQUIRED))
                 q["_role"] = principal
-                q["_client_ip"] = self.client_address[0]
+                q["_client_ip"] = self._client_ip()
                 if session:
                     q['_actor'] = session['name']
                     q['_actor_id'] = session['user_id']
                     q['_actor_display'] = session.get('display_name') or session['name']
+                if p == LIVE_REVISION_ROUTE:
+                    if not session:
+                        return self._json(401, fail("login required", "unauthenticated"))
+                    return self._live_revision_snapshot(session, principal)
                 q = scoped_sales_query(p, q, session)
                 if p == "/api/master" and q.get("full") == "1" and principal not in (ROLE_SUPERADMIN, ROLE_ADMIN, "agent"):
                     return self._json(403, fail("admin role required", "forbidden"))
@@ -2664,15 +3157,10 @@ class Handler(BaseHTTPRequestHandler):
             if p == ACCOUNT_PROFILE_ROUTE:
                 self._sync_growth_center(session)
                 shared = self._center_profile()
-                return self._json(200, account_selfservice.profile(conn, session, self.client_address[0], shared))
+                return self._json(200, account_selfservice.profile(conn, session, self._client_ip(), shared))
             if p == GROWTH_ROUTE:
                 if CFG.get("center_auth_url"):
                     self._sync_growth_center(session)
-                    shared = self._center_profile()
-                    payload = center_growth_payload(shared or {}, q)
-                    if (payload.get("data") or {}).get("summary") is None:
-                        return self._json(200, account_growth.read(conn, session, {k: v for k, v in q.items() if not k.startswith('_')}))
-                    return self._json(200, payload)
                 return self._json(200, account_growth.read(conn, session, {k: v for k, v in q.items() if not k.startswith('_')}))
             if p.startswith("/images/"):
                 return self._send_image(p, session)
@@ -2695,7 +3183,7 @@ class Handler(BaseHTTPRequestHandler):
             code = 403 if isinstance(e, PermissionError) else 400 if isinstance(e, ValueError) else 500
             if p == FEEDBACK_ROUTE and isinstance(e, ValueError):
                 code = 400
-            if p in ({NOTICES_ROUTE, GROWTH_ROUTE} | NOTIFICATION_GET_ROUTES):
+            if p in ({NOTICES_ROUTE, NOTICE_UNREAD_ROUTE, GROWTH_ROUTE} | NOTIFICATION_GET_ROUTES):
                 code = 403 if isinstance(e, PermissionError) else 400 if isinstance(e, ValueError) else 500
             if p == COMPANY_RATE_TASK_ROUTE and isinstance(e, LookupError):
                 code = 404
@@ -2714,7 +3202,21 @@ class Handler(BaseHTTPRequestHandler):
         agent_intake = p == AGENT_INTAKE_ROUTE
         if (authorization or p in PROSPECTOR_POST) and not self._prospector_transport_allowed():
             return self._json(403, fail("HTTPS required outside private LAN", "https_required"))
-        if authorization and p != PROSPECTOR_LOGOUT and not agent_intake:
+        if p == PROSPECTOR_PARTNER_KEY:
+            scheme, _, center_token = authorization.partition(" ")
+            if scheme.lower() != "bearer" or not center_token.strip():
+                return self._json(401, fail("center bearer required", "unauthenticated"))
+            try:
+                return self._json(200, ensure_prospector_partner_key(center_token.strip()))
+            except center_auth.CenterAuthUnavailable as error:
+                return self._json(503, fail(str(error), "unavailable"))
+            except center_auth.CenterAuthError as error:
+                return self._json(401, fail(str(error), "unauthenticated"))
+            except PermissionError as error:
+                return self._json(403, fail(str(error), "forbidden"))
+            except ValueError as error:
+                return self._json(400, fail(str(error), "invalid_request"))
+        if authorization and p != PROSPECTOR_LOGOUT and p not in AGENT_BEARER_POST_ROUTES:
             return self._json(403, fail("read-only device authorization", "forbidden"))
         auth_routes = {*PROSPECTOR_POST, "/api/auth/login", "/api/auth/logout", ACCOUNT_PROFILE_ROUTE, GROWTH_SEARCH_ROUTE, *ACCOUNT_POST}
         if not browser_write_allowed(self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site"),
@@ -2765,7 +3267,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p == AUTH_REGISTER_ROUTE and not CFG.get("center_auth_url") and not active_admin_exists():
                     return self._json(403, fail("请先由管理员初始化系统", "setup_required"))
                 limiter = RECOVERY_LIMITER if p == AUTH_FORGOT_ROUTE else LOGIN_LIMITER
-                with limiter.admit(str(payload.get("name") or "").strip(), self.client_address[0]):
+                with limiter.admit(str(payload.get("name") or "").strip(), self._client_ip()):
                     result = (register_center_account(payload) if p == AUTH_REGISTER_ROUTE and CFG.get("center_auth_url")
                               else ACCOUNT_POST[p](payload))
                 return self._json(200, result)
@@ -2781,12 +3283,12 @@ class Handler(BaseHTTPRequestHandler):
                         CFG["center_auth_url"], self._center_token(), display_name,
                         None if avatar_id == 'default' else avatar_id)
                 return self._json(200, account_selfservice.save_profile(
-                    conn, session, self.client_address[0], payload, save_shared))
+                    conn, session, self._client_ip(), payload, save_shared))
             if p == AUTH_PASSWORD_ROUTE:
                 session = self._session()
                 if not session:
                     return self._json(401, fail("请先登录后修改密码", "unauthenticated"))
-                with LOGIN_LIMITER.admit(session["name"], self.client_address[0]):
+                with LOGIN_LIMITER.admit(session["name"], self._client_ip()):
                     if CFG.get("center_auth_url"):
                         if session.get("must_change_password") and self._cookie_value(CENTER_REFRESH_COOKIE):
                             with CENTER_REFRESH_LOCK:
@@ -2813,8 +3315,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._center_refresh_cookie("", expired=True)["Set-Cookie"],
                 ]})
             if p == "/api/auth/login":
-                with LOGIN_LIMITER.admit(str(payload.get("name") or "").strip(), self.client_address[0]):
-                    result, sid, center_refresh = auth_login(payload, self.client_address[0])
+                with LOGIN_LIMITER.admit(str(payload.get("name") or "").strip(), self._client_ip()):
+                    result, sid, center_refresh = auth_login(payload, self._client_ip())
                 self._set_api_monitor_identity(result.get("user"))
                 cookies = [self._session_cookie(sid)["Set-Cookie"]]
                 if center_refresh:
@@ -2846,10 +3348,10 @@ class Handler(BaseHTTPRequestHandler):
             agent_token = self.headers.get("x-push-token", "")
             scheme, _, bearer_agent_token = authorization.partition(" ")
             bearer_agent_valid = bool(
-                agent_intake and CFG.get("agent_api_token") and scheme.lower() == "bearer"
+                p in AGENT_BEARER_POST_ROUTES and CFG.get("agent_api_token") and scheme.lower() == "bearer"
                 and bearer_agent_token and secrets.compare_digest(bearer_agent_token, CFG["agent_api_token"])
             )
-            if agent_intake and authorization and not bearer_agent_valid:
+            if p in AGENT_BEARER_POST_ROUTES and authorization and not bearer_agent_valid:
                 return self._json(401, contract_failure("unauthorized", "Agent API token 无效"))
             token_agent = bearer_agent_valid or bool(agent_token and agent_token == CFG["token"])
             permission = authorize("POST", p, sess["role"] if sess else None, token_agent)
@@ -2865,29 +3367,25 @@ class Handler(BaseHTTPRequestHandler):
             if sess and sess.get('must_change_password'):
                 return self._json(403,fail('请先修改登录密码',PASSWORD_CHANGE_REQUIRED))
             if p == GROWTH_SEARCH_ROUTE:
-                if CFG.get("center_auth_url"):
-                    if payload:
-                        raise ValueError("growth award accepts no client fields")
-                    occurred_at = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds")
-                    day = occurred_at[:10]
-                    receipt = center_auth.record_growth_event(CFG["center_auth_url"], self._center_token(), {
-                        "eventId": f"daily-search:{sess['user_id']}:{day}",
-                        "sourceProduct": "navigator", "eventType": "daily_effective_search",
-                        "subjectKey": day, "points": 18, "ruleVersion": GROWTH_RULE_VERSION,
-                        "occurredAt": occurred_at})
-                    shared = self._center_profile()
-                    data = center_growth_payload(shared or {}, {"limit": GROWTH_HISTORY_SIZE, "offset": 0})["data"]
-                    data["awarded"] = bool(receipt.get("awarded"))
-                    data["awarded_points"] = int(receipt.get("awardedPoints") or 0)
-                    data["growth_award"] = center_growth_award(receipt)
-                    return self._json(200, ok(data))
-                return self._json(200, account_growth.award_search(conn, sess, payload))
-            if p in ('/api/pending/approve_all','/api/pending/sync') and payload.get('ownership','mine') not in ('mine','all'):
-                raise ValueError('ownership must be mine or all')
+                result = account_growth.award_search(conn, sess, payload)
+                if CFG.get("center_auth_url") and (result.get("data") or {}).get("awarded"):
+                    c = conn()
+                    try:
+                        account_growth.sync_center(c, CFG["center_auth_url"], self._center_token(), sess["user_id"])
+                    except Exception as sync_error:  # noqa: BLE001 - local event remains in outbox
+                        log("WARN", f"中心经验同步待重试 user={sess['user_id']}: {sync_error}")
+                    finally:
+                        c.close()
+                return self._json(200, result)
+            if p in ('/api/pending/approve_all','/api/pending/sync'):
+                if payload.get('ownership','mine') not in ('mine','all'):
+                    raise ValueError('ownership must be mine or all')
+                if sess and sess['role'] == ROLE_OPERATOR:
+                    payload['ownership'] = 'mine'
             if (sess and sess['role'] in (ROLE_OPERATOR, ROLE_SUPERADMIN)
                     and p in ('/api/pending/approve_all','/api/pending/sync')
                     and payload.get('ownership','mine') == 'mine'):
-                # Batch selection follows the chosen display scope, not a permission boundary.
+                # 航管批量操作只覆盖本人条目；超级管理员按所选范围。
                 payload["_scope_viewer"] = sess["name"]
             payload["_actor"] = sess["name"] if sess else "agent"
             payload["_actor_id"] = sess["user_id"] if sess else "agent"
@@ -2896,9 +3394,10 @@ class Handler(BaseHTTPRequestHandler):
             if sess and CFG.get("center_auth_url"):
                 payload['_center_token'] = self._center_token()
             if p.startswith("/api/admin/company-token-refresh") or p == "/api/admin/company-credentials":
-                payload['_client_ip'] = self.client_address[0]
-            if p in (ACTIVITY_PAGE_OPEN_ROUTE, ACTIVITY_QUOTE_USAGE_ROUTE):
-                payload['_client_ip'] = self.client_address[0]
+                payload['_client_ip'] = self._client_ip()
+            if p in (ACTIVITY_PAGE_OPEN_ROUTE, ACTIVITY_QUOTE_USAGE_ROUTE, ACTIVITY_INTERACTIONS_ROUTE,
+                     PRESENCE_HEARTBEAT_ROUTE):
+                payload['_client_ip'] = self._client_ip()
             if p == "/api/import":
                 c = conn()
                 try:
@@ -2913,6 +3412,9 @@ class Handler(BaseHTTPRequestHandler):
         except center_auth.CenterAuthUnavailable as error:
             log("WARN", f"POST {p}: {error}")
             return self._json(503, fail(str(error), "unavailable"))
+        except dingtalk_delivery.DingTalkDeliveryError as error:
+            log("WARN", f"POST {p}: {error}")
+            return self._json(503, fail(str(error), "delivery_unavailable"))
         except Exception as e:  # noqa: BLE001
             if p == AGENT_INTAKE_ROUTE:
                 code = 400 if isinstance(e, ValueError) else 500
@@ -3024,10 +3526,17 @@ def main() -> None:
         return
 
     CFG["token"] = ensure_token(HERE / "token_manual.txt")
+    if not CFG.get("agent_api_token"):
+        # Local daemon restarts inherit no shell environment; the protected push
+        # token file is the stable bearer credential for the same agent identity.
+        CFG["agent_api_token"] = CFG["token"]
     if args.backend == "postgres":
-        from ops.postgres_backup import backup
-        result = backup(Path(args.postgres_env_file))
-        log("INFO", f"PostgreSQL 升级前备份已校验：{result['path']}")
+        from ops.postgres_backup import STARTUP_BACKUP_DISABLED, backup, startup_backup_mode
+        if startup_backup_mode() == STARTUP_BACKUP_DISABLED:
+            log("WARN", "FREIGHT_STARTUP_BACKUP=disabled，已跳过启动备份；必须由 RDS 自动备份或独立备份任务保障")
+        else:
+            result = backup(Path(args.postgres_env_file))
+            log("INFO", f"PostgreSQL 升级前备份已校验：{result['path']}")
     c0 = conn()
     try:
         if args.backend == "sqlite":
@@ -3040,6 +3549,9 @@ def main() -> None:
             account_result = manualdb.ensure_account_schema(c0)
             log("INFO", f"账号权限结构初始化：{account_result['data']}")
             manualdb.ensure_review_issue_schema(c0)
+        migrated_partner_keys = partner_api_store.migrate_legacy_credentials(c0)
+        if migrated_partner_keys:
+            log("INFO", f"迁移旧接口密钥：{migrated_partner_keys} 个")
         members = publisher_members()
         created = manualdb.ensure_publisher_people(c0, PublisherPeople(members))
         removed = remove_excluded_placeholders(c0, members, manualdb.now_cn())
@@ -3057,6 +3569,7 @@ def main() -> None:
     scheme = "https" if tls_context else "http"
     log("INFO", f"看板 {scheme}://127.0.0.1:{args.port}/   局域网 {scheme}://<本机IP>:{args.port}/")
     log("INFO", f"写入令牌见 token_manual.txt；数据库后端 {args.backend}")
+    threading.Thread(target=prewarm_bootstrap_caches, name="bootstrap-prewarm", daemon=True).start()
     COMPANY_TOKEN_REFRESHER.run_periodically()
     try:
         srv.serve_forever()

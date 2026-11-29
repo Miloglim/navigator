@@ -7,9 +7,10 @@ ADMIN_PROFILE = '/api/admin/account/profile'
 ADMIN_SECURITY = '/api/admin/account/security'
 ADMIN_EVENTS = '/api/admin/account/events'
 ADMIN_RECORDS = '/api/admin/account/records'
+ADMIN_GROWTH = '/api/admin/account/growth'
 from core.publisher_contracts import PUBLISHER_BIND_ROUTE
-ADMIN_GET_ROUTES = frozenset({ADMIN_ACCOUNTS, ADMIN_ACCOUNT, ADMIN_EVENTS, ADMIN_RECORDS, PUBLISHER_BIND_ROUTE})
-ADMIN_POST_ROUTES = frozenset({ADMIN_ACCOUNTS, ADMIN_PROFILE, ADMIN_SECURITY, PUBLISHER_BIND_ROUTE})
+ADMIN_GET_ROUTES = frozenset({PUBLISHER_BIND_ROUTE})
+ADMIN_POST_ROUTES = frozenset({PUBLISHER_BIND_ROUTE})
 ADMIN_TABLES = ('account_profiles', 'account_security', 'account_events')
 ADMIN_PAGE_SIZE = 20
 ADMIN_PAGE_LIMIT = 100
