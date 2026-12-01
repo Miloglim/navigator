@@ -3,22 +3,22 @@
 from core.company_credentials_contracts import (
     COMPANY_CREDENTIAL_TOKEN_MAX_LENGTH,
     COMPANY_CREDENTIAL_USER_ID_MAX_LENGTH,
-    LOOPBACK_ADDRESSES,
 )
 
+ADMIN_ROLES = ("admin", "superadmin")
+
 def require_admin(role):
-    if role != "admin":
-        raise PermissionError("仅管理员可查看公司接口凭据状态")
+    if role not in ADMIN_ROLES:
+        raise PermissionError("仅管理员可维护公司接口凭据")
 
 
-def is_local_admin(role, client_ip):
-    return role == "admin" and str(client_ip or "") in LOOPBACK_ADDRESSES
+def can_manage_credentials(role):
+    return role in ADMIN_ROLES
 
 
 def require_local_admin(role, client_ip):
+    """保留函数名兼容现有路由；管理员可在任意网络位置维护凭据。"""
     require_admin(role)
-    if not is_local_admin(role, client_ip):
-        raise PermissionError("公司接口凭据只能在服务器本机维护")
 
 
 def validate_credential_update(body):

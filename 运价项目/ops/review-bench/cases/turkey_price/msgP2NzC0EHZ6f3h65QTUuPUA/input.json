@@ -5,6 +5,27 @@
  "group_cid": "cidycQtZjJla+WxNY9xTK6BwQ==",
  "message_time": "2026-11-27 09:52:52",
  "sender": "杜佳仪 Alby",
+ "group_profile": {
+  "carriers": [
+   "CMA",
+   "MSC",
+   "MSK",
+   "HPL",
+   "ONE",
+   "WHL"
+  ],
+  "routes": [
+   "地东",
+   "黑海",
+   "欧基港"
+  ],
+  "senders": {
+   "杜佳仪 Alby": "多POL多POD套约/现舱报价（中国各港→土耳其）"
+  },
+  "templates": [],
+  "image_expect": "price_table",
+  "forwards_to": []
+ },
  "text": "HPL现仓更新 。抓紧拿下[图片消息](mediaId=@lQLPKGb8pkPGWa3NAg_NBJSwtnnK_AUtqYwK2EtlhedxAA)",
  "own_text": "HPL现仓更新 。抓紧拿下[图片消息](mediaId=@lQLPKGb8pkPGWa3NAg_NBJSwtnnK_AUtqYwK2EtlhedxAA)",
  "quoted_text": "",

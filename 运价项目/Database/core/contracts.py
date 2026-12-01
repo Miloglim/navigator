@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping, TypedDict, Literal, NotRequired
 
 API_VERSION = "2026-09"
-NAVIGATOR_APP_VERSION = "6.135.0"
+NAVIGATOR_APP_VERSION = "6.137.1"
 ALIAS_PAGE_SIZE = 50
 ALIAS_PAGE_MAX_SIZE = 200
 
@@ -198,6 +198,7 @@ class AccountDirectoryPerson(TypedDict):
     publisher_groups: list[str]
 
 PENDING_REJECT_GROUP_ROUTE = "/api/pending/reject_group"
+PENDING_APPROVE_ALL_PROGRESS_ROUTE = "/api/pending/approve_all/progress"
 REVIEW_ISSUES_ROUTE = "/api/review-issues"
 REVIEW_ISSUES_RESOLVE_ROUTE = "/api/review-issues/resolve"
 AGENT_REVIEW_ISSUES_SETTLE_ROUTE = "/api/agent/review-issues/settle"

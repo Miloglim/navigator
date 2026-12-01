@@ -21,7 +21,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from core.contracts import (SALES_VALID_SINCE_PARAM, SALES_ETD_SINCE_PARAM, SALES_INCLUDE_EXPIRED_PARAM, SALES_EXPIRED_LOOKBACK_DAYS,
@@ -108,7 +108,14 @@ FILTERS = {OPS_MESSAGE_ID_PARAM: "mid", "entry_id": "entry_id", "pol": "pol", "p
 GROUP_FIELDS = ("entry_id", "publisher_id", "publisher_bound", "carrier", "route", "pol", "pod", "etd", "message_time", "sender", "source_group", "currency",
                 "validity_raw", "valid_from", "valid_to", "status", "remark", "message_text",
                 "image_url", "image_file", "box_desc", "free_days", "dead_freight", "dead_freight_currency", "transit_days", "synced_at",
-                "content_key", "supersedes", "ai_flag", "service_name", "destination_terminal", *QUOTE_VARIANT_FIELDS.values())
+                "content_key", "supersedes", "ai_flag", "service_name", "destination_terminal", "space_type", *QUOTE_VARIANT_FIELDS.values())
+QUOTE_GROUP_COLUMNS = ("publisher_id", "carrier", "route", "pol", "pod", "etd", "valid_from", "valid_to",
+                       *QUOTE_VARIANT_FIELDS.values())
+
+
+def _quote_group_key(row: Dict[str, Any]) -> tuple:
+    """Business identity used by the sales folded table; deletes must use the same key."""
+    return tuple(row.get(column) or "" for column in QUOTE_GROUP_COLUMNS)
 
 # 标准化闸门：核心字段只能落在主数据预设值上（起运港/目的港/船司/航线），杜绝脏值污染。
 CORE_MATCH = ("起运港", "目的港", "船司", "航线")
@@ -3545,7 +3552,8 @@ def _load_pending_source_rows(conn: sqlite3.Connection, keys: Iterable[str], *,
 
 
 def approve_all_pending(conn: sqlite3.Connection, master: "Master", kind: str = "",
-                        reviewed_by: str = "", viewer: str = "") -> PendingBulkApprovalResult:
+                        reviewed_by: str = "", viewer: str = "",
+                        on_progress: Optional[Callable[[int, int], None]] = None) -> PendingBulkApprovalResult:
     """Release only wholly passed source messages, atomically per source."""
     savepoint = "pending_bulk_group"
     frag, args = _bulk_pending_where(conn, kind, viewer)
@@ -3569,6 +3577,16 @@ def approve_all_pending(conn: sqlite3.Connection, master: "Master", kind: str = 
     source_pairs: List[Dict[str, Any]] = []
     canonical_ids: Dict[str, Any] = {}
     try:
+        total_groups = len(groups)
+        done_groups = 0
+        def _tick_progress():
+            nonlocal done_groups
+            done_groups += 1
+            if on_progress is not None:
+                try:
+                    on_progress(done_groups, total_groups)
+                except Exception:  # noqa: BLE001 - 进度回调不能影响放行
+                    pass
         for key, ids in groups.items():
             loaded = prefetched.get(key, [])
             target_ids = {r["id"] for r in loaded
@@ -3576,6 +3594,7 @@ def approve_all_pending(conn: sqlite3.Connection, master: "Master", kind: str = 
             if target_ids != set(ids) or any(r["check_status"] != "passed" for r in loaded):
                 reason = "同组仍有未过项；整组未批量放行"
                 skipped.extend({"id": pid, "msg": reason} for pid in ids)
+                _tick_progress()
                 continue
             by_id = {r["id"]: r for r in loaded}
             for raw in {r["publisher_id"] for r in loaded if r["publisher_id"]} - canonical_ids.keys():
@@ -3604,12 +3623,14 @@ def approve_all_pending(conn: sqlite3.Connection, master: "Master", kind: str = 
                                  (json.dumps(result["errors"], ensure_ascii=False), pid))
                 reason = "整组未放行：" + str(result.get("error") or "放行失败")
                 skipped.extend({"id": item, "msg": reason} for item in ids)
+                _tick_progress()
                 continue
             conn.execute("RELEASE SAVEPOINT " + savepoint)
             source_pairs.extend(group_pairs)
             approved += len(ids)
             approved_groups += 1
             approved_ids.extend(ids)
+            _tick_progress()
         _register_pairs(conn, source_pairs, commit=False)
         conn.commit()
     except Exception:
@@ -4513,6 +4534,44 @@ def delete_record(conn: sqlite3.Connection, kind: str, content_key: str) -> int:
     return cur.rowcount
 
 
+def delete_published_quote(conn: sqlite3.Connection, kind: str, entry_id: str,
+                           content_key: str, now: str) -> Dict[str, Any]:
+    """Delete one displayed quote and all of its cabinet rows, guarded by the row fingerprint."""
+    if kind not in ("rates", "space"):
+        raise ValueError("kind must be rates or space")
+    anchor_row = conn.execute(
+        "SELECT * FROM freight_items WHERE entry_id=? AND record_type=?", (entry_id, kind)).fetchone()
+    if not anchor_row:
+        return {"ok": False, "error": "该条目已不存在，请刷新后重试"}
+    anchor = dict(anchor_row)
+    if str(anchor.get("content_key") or "") != str(content_key or ""):
+        return {"ok": False, "error": "该条目已更新，请刷新后再删除"}
+
+    where = ["record_type = ?"]
+    args: List[Any] = [kind]
+    for column, value in zip(QUOTE_GROUP_COLUMNS, _quote_group_key(anchor)):
+        where.append(f"COALESCE({column}, '') = ?")
+        args.append(value)
+    rows = conn.execute(
+        "SELECT entry_id FROM freight_items WHERE " + " AND ".join(where), args).fetchall()
+    entry_ids = [str(row["entry_id"]) for row in rows if row["entry_id"]]
+    if not entry_ids:
+        return {"ok": False, "error": "该条目已不存在，请刷新后重试"}
+    placeholders = ",".join("?" for _ in entry_ids)
+    try:
+        conn.execute(
+            f"UPDATE {FEEDBACK_TABLE} SET status='stale',resolved_at=?,resolved_by='published-item-delete' "
+            f"WHERE status='active' AND entry_id IN ({placeholders})", (now, *entry_ids))
+        cur = conn.execute(
+            f"DELETE FROM freight_items WHERE entry_id IN ({placeholders})", entry_ids)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"ok": bool(cur.rowcount), "deleted": max(0, int(cur.rowcount or 0)),
+            "entry_ids": entry_ids, "record_type": kind}
+
+
 # ---------------- 查询 ----------------
 
 def _lit(v: Any) -> str:
@@ -5138,9 +5197,7 @@ def query_grouped(conn: sqlite3.Connection, master: Master, kind: str,
             # 聚合前就过滤掉"已被覆盖"的记录——不能让被覆盖的旧价显示在销售端
             if r.get("status") == COVERED:
                 continue
-            qk = (r.get("publisher_id"), r.get("carrier"), r.get("route"), r.get("pol"), r.get("pod"),
-                  r.get("etd") or "", r.get("valid_from") or "", r.get("valid_to") or "",
-                  *(r.get(col) or "" for col in QUOTE_VARIANT_FIELDS.values()))
+            qk = _quote_group_key(r)
             qt = quotes.get(qk)
             if qt is None:
                 qt = {k: r.get(k) for k in GROUP_FIELDS}
@@ -5248,9 +5305,7 @@ def _preview_groups(rows: List[Dict[str, Any]], q: Dict[str, str]) -> List[Dict[
     for r in rows:
         if r.get("status") == COVERED:
             continue
-        qk = (r.get("publisher_id"), r.get("carrier"), r.get("route"), r.get("pol"), r.get("pod"),
-              r.get("etd") or "", r.get("valid_from") or "", r.get("valid_to") or "",
-              *(r.get(col) or "" for col in QUOTE_VARIANT_FIELDS.values()))
+        qk = _quote_group_key(r)
         qt = quotes.get(qk)
         if qt is None:
             qt = {k: r.get(k) for k in GROUP_FIELDS}

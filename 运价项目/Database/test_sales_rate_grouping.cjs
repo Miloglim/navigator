@@ -17,7 +17,7 @@ assert.ok(source.includes('if(groupActions) groupActions.hidden=!groupAllowed;')
 const groupStart=source.indexOf('function salesRateMessageTime');
 const groupEnd=source.indexOf('function renderSalesRateGroups',groupStart);
 assert.ok(groupStart>=0&&groupEnd>groupStart,'rate grouping aggregation functions missing');
-const context={S:{sales:{rateGroupMode:'carrier',rateGroupOpen:new Set()}},foldKey:value=>String(value||'').trim().toLowerCase()};
+const context={S:{sales:{rateGroupMode:'carrier',rateGroupOpen:new Set()}},foldKey:value=>String(value||'').trim().toLowerCase(),isHazCategory:value=>/HAZ|危险品|DG/i.test(String(value||''))};
 vm.createContext(context);
 vm.runInContext(source.slice(groupStart,groupEnd),context);
 const groups=[
@@ -76,6 +76,7 @@ const renderContext={
   foldValid:()=>'valid',fmtEtd:value=>value||'—',currencyCode:()=> 'USD',currencyPriceText:(currency,value)=>currency+' '+value,
   salesTableTimeHtml:value=>value||'—',syncQuoteTableSelectAll:()=>{},addOverflowTitles:()=>{},
   updateSalesRateGroupButtons:()=>{},document:{querySelectorAll:()=>[]},foldKey:value=>String(value||'').trim().toLowerCase(),
+  isHazCategory:value=>/HAZ|危险品|DG/i.test(String(value||'')),
 };
 vm.createContext(renderContext);
 vm.runInContext(source.slice(groupStart,renderEnd),renderContext);
@@ -92,8 +93,8 @@ assert.doesNotMatch(container.innerHTML,/覆盖报价/);
 assert.match(container.innerHTML,/sales-carrier-cell/);
 assert.doesNotMatch(container.innerHTML,/data-label="起运港"/,'main aggregate rows omit origin to leave room for grouping text');
 assert.doesNotMatch(container.innerHTML,/data-label="目的港"/,'main aggregate rows omit destination to leave room for grouping text');
-assert.ok(container.innerHTML.includes('class="price" style="color:#fa8c16;"'));
-renderContext.S.sales.rateGroupOpen.add('carrier:cma');
+assert.ok(container.innerHTML.includes('class="price" style="color:var(--price-red);"'));
+renderContext.S.sales.rateGroupOpen.add('carrier:cma\u0001general');
 renderContext.renderSalesRateGroups(groups,['20GP','40HQ/HC']);
 assert.match(container.innerHTML,/data-quote-row=/, 'expanded aggregate rows render the detail list');
 assert.match(container.innerHTML,/sales-rate-group-detail-wrap/);

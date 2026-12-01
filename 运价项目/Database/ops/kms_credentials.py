@@ -57,7 +57,7 @@ def resolve_postgres_kms_credential(
     request_json: Callable[[str, dict[str, Any]], Any] = _request_json,
 ) -> tuple[str, str]:
     secret_name = postgres_kms_secret_name(env)
-    cluster = (env.get("YQN_APOLLO_CLUSTER", "") or "qa4").strip()
+    cluster = (env.get("YQN_APOLLO_CLUSTER", "") or "").strip()
     app_id = (env.get("APP_ID", "") or env.get("APP_PORT", "22125")).strip()
     if not secret_name or not CLUSTER_PATTERN.fullmatch(cluster) or not APP_ID_PATTERN.fullmatch(app_id):
         raise RuntimeError("KMS configuration is incomplete")

@@ -32,26 +32,28 @@ const fs=require('fs');
     assert(markedRates.includes('2800')&&markedRates.includes('3800'),'source message highlights the rate amounts for this item');
     const sections=await detail.locator('.company-detail-body > .company-detail-section, .company-detail-body > .sales-detail-terms-card').evaluateAll(nodes=>nodes.map(node=>node.className));
     assert(sections.findIndex(name=>name.includes('sales-detail-terms-card'))<sections.findIndex(name=>name.includes('detail-raw')),'route-service block stays above the original message');
-    assert(sections.findIndex(name=>name.includes('detail-raw'))<sections.findIndex(name=>name.includes('sales-rate-source')),'original message precedes source metadata');
+    assert(!sections.some(name=>name.includes('sales-rate-source')),'source metadata is removed from the detail body');
     assert(await detail.locator('.company-detail-header').count()===1,'local detail has the same summary header as company rates');
     for(const width of [1440,390]) {
       await page.setViewportSize({width,height:900});
       const result=await detail.evaluate(node=>{
         const top=node.querySelector('.sales-detail-terms-card');
-        const source=node.querySelector('.sales-rate-source-fields');
+        const systemTrigger=node.querySelector('.detail-system-trigger');
         return {topBackground:getComputedStyle(top).backgroundColor,
-          sourceBackground:getComputedStyle(source).backgroundColor,
-          sourceColumns:getComputedStyle(source).gridTemplateColumns.split(' ').length,
+          systemTriggerVisible:Boolean(systemTrigger&&systemTrigger.getBoundingClientRect().width>0),
           overflow:node.scrollWidth>node.clientWidth+1};
       });
       assert.equal(result.topBackground,'rgb(238, 245, 252)','route-service block keeps its existing blue background');
-      assert.equal(result.sourceBackground,'rgba(0, 0, 0, 0)','lower details use the white company detail body');
-      assert.equal(result.sourceColumns,width===390?1:2,'source details match online carrier density and mobile width');
+      assert(result.systemTriggerVisible,`system-info trigger stays visible at ${width}px`);
       assert(!result.overflow,`local rate detail overflows at ${width}px`);
       await detail.screenshot({path:`.work/local-rate-detail-${width}.png`});
     }
     assert((await detail.innerText()).includes('SHANGHAI - SANTOS'),'source message remains visible');
     assert((await detail.innerText()).includes('Subject to space'),'remark remains visible');
+    assert(!(await detail.innerText()).includes('来源信息')&&!(await detail.innerText()).includes('条目 ID'),'system metadata stays out of the detail body');
+    await detail.locator('.detail-system-trigger').hover();
+    assert(await detail.locator('.detail-system-popover').isVisible(),'system metadata appears on hover');
+    assert((await detail.locator('.detail-system-popover').innerText()).includes('来源群'),'system popover includes source details');
     await detail.locator('.company-detail-close').click();
     assert(await page.locator('#table-container .drow').isHidden(),'local summary header closes its detail');
 
@@ -65,6 +67,9 @@ const fs=require('fs');
     await flatRow.locator('.sales-space-detail-button').click();
     const markedSpaceRate=await page.locator('#table-container .sales-flat-detail .detail-raw pre mark').evaluateAll(nodes=>nodes.map(node=>node.textContent.trim()));
     assert(markedSpaceRate.includes('5200'),'space detail highlights its price in the source message');
+    const spaceDetail=page.locator('#table-container .sales-flat-detail');
+    assert.equal(await spaceDetail.locator('.detail-system-trigger').count(),1,'space detail exposes the system-info trigger');
+    assert(!(await spaceDetail.innerText()).includes('来源群')&&!(await spaceDetail.innerText()).includes('条目 ID'),'space detail body hides repeated system fields');
 
     await page.evaluate(()=>{
       S.sales.tab='rates';
@@ -74,7 +79,7 @@ const fs=require('fs');
       ];
       renderSalesFolded();
     });
-    assert.equal(await page.locator('#table-container .sales-rate-table thead th').nth(1).innerText(),'船司（点击打开）',
+    assert.equal(await page.locator('#table-container .sales-rate-table thead th').nth(1).innerText(),'船司',
       'local rate table identifies the clickable carrier column');
     assert.equal(await page.locator('#table-container .sales-rate-table thead th').nth(2).innerText(),'起运港');
     assert.equal(await page.locator('#table-container .sales-rate-table thead th').nth(3).innerText(),'目的港');
@@ -97,7 +102,7 @@ const fs=require('fs');
       S.sales.feedbackEnabled=false;
       S.sales.rateGroupMode='carrier';
       S.sales.rateGroupOpen.clear();
-      S.sales.rateGroupOpen.add('carrier:cma');
+      S.sales.rateGroupOpen.add('carrier:cma\u0001general');
       S.sales.groups=[{current:{content_key:'group-layout',carrier:'CMA',pol:'Ningbo',pod:'Buenaventura',
         etd:'2026-11-16',valid_from:'2026-11-10',valid_to:'2026-11-16',
         cab:{'20GP':'5150','40HQ/HC':'5400','40GP':'5400','40NOR':'4200','45HQ/HC':''},
@@ -128,7 +133,7 @@ const fs=require('fs');
     assert.deepEqual(groupLayout.values,['$5150','$5400','$5400','$4200','–'],'each container price stays in its own column');
     assert(!groupLayout.overlaps,'carrier group detail price columns do not overlap');
     assert(!groupLayout.clipped,'carrier group detail prices are not clipped');
-    assert(!groupLayout.narrow,'carrier group detail price columns keep a readable width');
+    assert(!groupLayout.narrow,'carrier group detail price columns keep a readable width: '+JSON.stringify(groupLayout));
     assert(!groupLayout.headerClipped,'carrier group detail price headings are fully visible');
     assert.notEqual(groupLayout.detailBackground,'rgba(0, 0, 0, 0)','carrier group detail has a distinct dark surface');
     assert.notEqual(groupLayout.headerBackground,groupLayout.rowBackground,'carrier group detail header is darker than its rows');

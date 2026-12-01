@@ -664,6 +664,7 @@ POST `/api/admin/accounts`仅接收name/display_name/role，建未开通账号�
 - `feedback[]` 及销售查询附带的反馈增加 `author_avatar_id`：只从反馈作者当前账号的头像白名单派生，未选、账号已不存在或编号无效时为 `null`；保留提交时的 `author_name`，不返回账号偏好原文。
 - `POST /api/item-feedback` 接收 `{entry_id,changes:{字段:建议值},expected:{字段:所见原值},note?}`，身份从会话取得；按字段存独立修订记录，不修改 `freight_items`。销售直接修改订正时无需填写理由，缺省保存为固定说明；同一条目同字段只允许一个有效修订，过时原值拒绝提交。提交成功后向管理员写入 `item_feedback` 消息中心通知，但通知失败不回滚已保存反馈。返回 `{ok:true,data:{submission_id,entry_id,fields,notified}}`。前端同时记录开始修改和确定保存两条用户行为事件。
 - `POST /api/item-feedback/dismiss` 接收 `{submission_id,action:"withdraw"|"reject"}`。提交人可撤下自己提交的反馈；航管及管理员可撤下或驳回。记录只改状态，保留作者、时间及原建议；未经登录、采集令牌单独调用均无权使用。
+- `POST /api/sales/items/delete` 接收 `{kind:"rates"|"space",entry_id,content_key}`，四个登录业务角色可用，Agent 与匿名请求拒绝。服务端先按 `entry_id` 与 `content_key` 复核当前条目，再按销售折叠表同一业务身份删除该报价的全部柜型/舱位记录；同身份的重复底层行一并清理，其他报价不受影响。关联 active 修订在同一事务内转为 `stale`，返回 `{ok:true,deleted,entry_ids,record_type}`。这是物理删除，界面必须先显示不可恢复确认；条目已更新或不存在时拒绝并提示刷新。
 - 销售扁平查询的每行附 `feedback:[]`，运价折叠查询的每版报价附 `feedback_by_entry:{entry_id:[...]}`，两接口都返回 `feedback_supported:true` 供旧进程兼容门禁。`old_value` 与当前正式字段不符时反馈带 `stale:true`，主行不覆盖新正式值；新建议提交时旧反馈转为 `stale`。这些显示字段不改变查询、排序、审核结论或正式价格。
 
 

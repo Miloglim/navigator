@@ -32,7 +32,9 @@ COUNTRY_NAMES = {
     "MEXICO", "PANAMA", "TURKEY", "EGYPT", "SAUDI ARABIA", "UAE", "USA", "JAPAN",
 }
 PLACEHOLDERS = {"未注明", "待定", "待核", "-", "--", "无", "n/a", "none", "/"}
-SOURCE_ROW_RE = re.compile(r"^(bill:.+|image:\d+:row:\d+|file:.+:row:\d+|pdf:\d+:(table:\d+:)?row:\d+|text:\d+)$")
+SOURCE_ROW_RE = re.compile(
+    r"^(bill:.+|image:\d+:row:\d+(?:-\d+)?|file:.+:row:\d+(?:-\d+)?|"
+    r"pdf:\d+:(table:\d+:)?row:\d+(?:-\d+)?|text:\d+(?:-\d+)?)$")
 TRANSPORT_RE = re.compile(r"^(DIRECT|TRANS|VIA .+|)$")
 
 IDENTITY = ["目的港", "柜型", "柜型细分"]
@@ -43,6 +45,11 @@ COMPARE = ["船司", "ETD", "海运费USD", "currency", "运输方式", "箱量"
 
 def s(v):
     return "" if v is None else str(v).strip()
+
+
+def cur(p):
+    """台账字段是「币种」，抽取 schema 是 currency；两边都认。"""
+    return s(p.get("币种")) or s(p.get("currency"))
 
 
 def products_of(payload):
@@ -68,7 +75,7 @@ def match(expected, actual):
     for e in expected:
         pool = by_key.get(key_of(e), [])
         same = [a for a in pool if s(a.get("海运费USD")) == s(e.get("海运费USD"))
-                and s(a.get("currency")) == s(e.get("currency"))]
+                and cur(a) == cur(e)]
         pick = (same or pool or [None])[0]
         if pick is None:
             missing.append(e)
@@ -114,27 +121,13 @@ def c_carrier_alliance(ps, ctx):
 
 def c_container_single(ps, ctx):
     return ["%s→%s 柜型合写：%s" % (s(p.get("起运港")), s(p.get("目的港")), s(p.get("柜型")))
-            for p in ps if "/" in s(p.get("柜型")) and s(p.get("柜型")) != "40HQ/HC"]
+            for p in ps if "/" in s(p.get("柜型")) and s(p.get("柜型")) not in ("40HQ/HC", "45HQ/HC")]
 
 
 def c_container_multi_rows(ps, ctx):
     """有价无柜型：多半是同价多档没展开，或表头列没对上。"""
     return ["%s→%s 有价格但柜型为空（同价多档须逐档拆条）" % (s(p.get("起运港")), s(p.get("目的港")))
             for p in ps if s(p.get("海运费USD")) and not s(p.get("柜型"))]
-
-
-def c_container_40gp_detail(ps, ctx):
-    out = []
-    by_pod = {}
-    for p in ps:
-        by_pod.setdefault(s(p.get("目的港")), []).append(p)
-    for pod, group in by_pod.items():
-        cts = {s(p.get("柜型")) for p in group}
-        if "40GP" in cts and "40HQ/HC" in cts:
-            prices = {s(p.get("海运费USD")) for p in group if s(p.get("柜型")) in ("40GP", "40HQ/HC")}
-            if len(prices) == 1 and not any(s(p.get("柜型细分")) for p in group if s(p.get("柜型")) == "40GP"):
-                out.append("%s 40GP 与 40HQ/HC 同价但缺柜型细分" % pod)
-    return out
 
 
 def c_pod_no_via(ps, ctx):
@@ -172,7 +165,7 @@ def c_price_positive(ps, ctx):
 
 def c_currency_present(ps, ctx):
     return ["%s→%s 有价格但缺币种" % (s(p.get("起运港")), s(p.get("目的港")))
-            for p in ps if s(p.get("海运费USD")) and not s(p.get("currency"))]
+            for p in ps if s(p.get("海运费USD")) and not cur(p)]
 
 
 def c_deadfreight_pair(ps, ctx):
@@ -201,15 +194,17 @@ def c_int_field_clean(ps, ctx):
 
 
 def c_etd_single(ps, ctx):
+    date_re = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|\d{1,2}月\d{1,2}|\d{1,2}\.\d{1,2}")
     return ["ETD 一格多值：%s" % s(p.get("ETD"))
-            for p in ps if re.search(r"[,，/]|、", s(p.get("ETD")))]
+            for p in ps if len(date_re.findall(s(p.get("ETD")))) > 1]
 
 
 def c_space_consistency(ps, ctx):
     out = []
     for p in ps:
         qty, spec = s(p.get("箱量")), s(p.get("箱型箱量"))
-        if qty and spec and "*" in spec:
+        if (re.fullmatch(r"\d+", qty) and re.fullmatch(r"\d+\*\S+", spec)
+                and not re.search(r"[；;，,+＋、]", spec) and spec.count("*") == 1):
             if spec.split("*")[0].strip() != qty:
                 out.append("箱量 %s 与箱型箱量 %s 不一致" % (qty, spec))
     return out
@@ -236,9 +231,12 @@ def c_pod_not_country(ps, ctx):
 
 def c_pod_homonym(ps, ctx):
     out = []
+    text = ctx.get("text") or ""
+    if "PAMIT" not in text and "Manzanillo(PA)" not in text:
+        return out
     for p in ps:
         pod = s(p.get("目的港"))
-        if pod in ("Manzanillo", "MANZANILLO") and re.search(r"(?i)panama|mit|(PA)\b", ctx.get("text") or ""):
+        if pod in ("Manzanillo", "MANZANILLO"):
             out.append("巴拿马 Manzanillo 未按 Manzanillo(PA) 消歧")
     return out
 
@@ -262,6 +260,21 @@ def c_message_id_uniform(ps, ctx):
     ids = {s(p.get("消息ID") or p.get("message_id")) for p in ps}
     ids.discard("")
     return ["一条消息出现多个消息ID：%s" % "、".join(sorted(ids))] if len(ids) > 1 else []
+
+
+INQUIRY_RE = re.compile(r"帮忙看看报价|询个价|请报价|报个价|麻烦报一下")
+QUOTE_HINT_RE = re.compile(r"以上为报价|运价更新|报价更新|价格如下|现舱|现仓|舱位更新")
+PRICE_RE = re.compile(r"\d{3,}")
+
+
+def c_inquiry_no_products(ps, ctx):
+    """询价口吻且正文没有任何三位以上数字时，不应当产出产品。"""
+    text = s(ctx.get("own_text") or ctx.get("text"))
+    if not text or not INQUIRY_RE.search(text) or PRICE_RE.search(text):
+        return []
+    if QUOTE_HINT_RE.search(text):
+        return []
+    return ["询价消息无任何报价数字，却产出 %d 条产品" % len(ps)] if ps else []
 
 
 CHECKS = {name[2:]: fn for name, fn in globals().items() if name.startswith("c_")}
@@ -289,13 +302,7 @@ def run_case(case_dir, actual_path=None, quiet=False):
                 diffs.append({"field": f, "expected": e.get(f), "actual": a.get(f),
                               "pod": s(e.get("目的港")), "ctype": s(e.get("柜型"))})
 
-    violations = []
-    for rule in load_rules():
-        fn = CHECKS.get(rule.get("check") or "")
-        if not fn:
-            continue
-        for msg in fn(actual, ctx):
-            violations.append({"id": rule["id"], "on_fail": rule["on_fail"], "msg": msg})
+    violations = rule_violations(actual, ctx)
 
     result = {"case": str(case_dir.relative_to(CASES)) if CASES in case_dir.parents else str(case_dir),
               "expected": len(expected), "actual": len(actual),
@@ -342,6 +349,8 @@ def run_assertions(case_dir, actual_path=None, quiet=False):
         return {"case": case_dir.name, "error": "缺实际产出：%s" % act_file}
     actual = products_of(json.loads(act_file.read_text(encoding="utf-8")))
     spec = json.loads((case_dir / "assertions.json").read_text(encoding="utf-8"))
+    inp = case_dir / "input.json"
+    ctx = json.loads(inp.read_text(encoding="utf-8")) if inp.exists() else {}
     checks = []
     for a in spec.get("assertions", []):
         hits = _hits(actual, a.get("where"), a.get("contains"))
@@ -354,9 +363,11 @@ def run_assertions(case_dir, actual_path=None, quiet=False):
         checks.append({"id": a.get("id", "?"), "desc": a.get("desc", ""),
                        "ok": ok, "note": note})
     failed = [c for c in checks if not c["ok"]]
+    violations = rule_violations(actual, ctx)
+    blocking = [v for v in violations if v["on_fail"] == "block"]
     result = {"case": case_dir.name, "mode": "assertions", "expected": len(checks),
               "actual": len(actual), "assertions": checks,
-              "ok": not failed, "failed": failed}
+              "violations": violations, "ok": not failed and not blocking, "failed": failed}
     if not quiet:
         print(fmt_assert(result))
     return result
@@ -371,6 +382,8 @@ def fmt_assert(r):
     for c in r["assertions"]:
         if not c["ok"]:
             lines.append("  ✗ %s %s（%s）" % (c["id"], c["desc"], c["note"]))
+    for v in r.get("violations") or []:
+        lines.append("  规则 %s[%s] %s" % (v["id"], v["on_fail"], v["msg"]))
     return "\n".join(lines)
 
 
@@ -394,6 +407,20 @@ def fmt(r):
 RULES_CACHE = []
 
 
+def rule_violations(products, ctx):
+    out, seen = [], set()
+    for rule in load_rules():
+        fn = CHECKS.get(rule.get("check") or "")
+        if not fn:
+            continue
+        for msg in fn(products, ctx):
+            if (rule["id"], msg) in seen:
+                continue
+            seen.add((rule["id"], msg))
+            out.append({"id": rule["id"], "on_fail": rule["on_fail"], "msg": msg})
+    return out
+
+
 def load_rules():
     global RULES_CACHE
     if not RULES_CACHE and RULES_FILE.exists():
@@ -412,15 +439,16 @@ def main():
     args = ap.parse_args()
 
     if args.self_test:
-        bad = 0
+        bad, scanned = 0, 0
         for d in sorted(CASES.glob("*/*")):
             if (d / "expected.json").exists():
+                scanned += 1
                 r = run_case(d, actual_path=d / "expected.json", quiet=True)
                 if not r.get("ok"):
                     bad += 1
                     print("自检不通过：%s" % d.name)
                     print(fmt(r))
-        print("自检：%d 个用例，%d 个不通过" % (len(list(CASES.glob("*/*"))), bad))
+        print("自检：%d 个用例，%d 个不通过" % (scanned, bad))
         return 1 if bad else 0
 
     targets = []

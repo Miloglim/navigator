@@ -3,6 +3,7 @@ from typing import NotRequired, TypedDict
 
 FEEDBACK_ROUTE = "/api/item-feedback"
 FEEDBACK_DISMISS_ROUTE = "/api/item-feedback/dismiss"
+PUBLISHED_ITEM_DELETE_ROUTE = "/api/sales/items/delete"
 FEEDBACK_TABLE = "item_feedback"
 FEEDBACK_FIELDS = {
     "pol": "起运港", "pod": "目的港", "route": "航线", "transport_mode": "运输方式", "carrier": "船司",
@@ -31,3 +32,9 @@ class FeedbackCreate(TypedDict):
 class FeedbackDismiss(TypedDict):
     submission_id: str
     action: str
+
+
+class PublishedItemDelete(TypedDict):
+    kind: str
+    entry_id: str
+    content_key: str

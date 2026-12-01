@@ -12,6 +12,7 @@ from typing import Any, Iterable
 
 import psycopg
 
+import postgres_mirror
 from ops.postgres_sync import load_dsn
 
 DEFAULT_ENV_FILE = Path(r"C:\ProgramData\FreightRate\freight-postgres.env")
@@ -102,6 +103,7 @@ class Connection:
 
     def __init__(self, dsn: str):
         self._conn = psycopg.connect(dsn, row_factory=_row_factory)
+        self._mirror_batch: list[tuple[str, tuple]] = []
 
     def ensure_identity_schema(self) -> None:
         """Startup-only upgrade. Request connections must never acquire DDL locks."""
@@ -156,6 +158,10 @@ class Connection:
             self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{NOTIFICATION_TABLE}_{column} ON {NOTIFICATION_TABLE}({column})")
         self._conn.execute(GROWTH_DDL)
         self._conn.execute(GROWTH_SYNC_DDL)
+        self._conn.execute(f"ALTER TABLE {GROWTH_SYNC_TABLE} ADD COLUMN IF NOT EXISTS next_attempt_at TEXT")
+        self._conn.execute(f"ALTER TABLE {GROWTH_SYNC_TABLE} DROP CONSTRAINT IF EXISTS account_growth_sync_outbox_status_check")
+        self._conn.execute(f"ALTER TABLE {GROWTH_SYNC_TABLE} ADD CONSTRAINT account_growth_sync_outbox_status_check "
+                           "CHECK (status IN ('pending','sent','invalid','held'))")
         self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{GROWTH_TABLE}_user_id ON {GROWTH_TABLE}(user_id)")
         self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{GROWTH_TABLE}_created_at ON {GROWTH_TABLE}(created_at)")
         self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{GROWTH_SYNC_TABLE}_status ON {GROWTH_SYNC_TABLE}(status,created_at)")
@@ -236,9 +242,20 @@ class Connection:
             "ALTER TABLE pending_records ALTER COLUMN entry_id SET NOT NULL",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_records_entry_id ON pending_records(entry_id)",
         )
-        for statement in statements:
-            self._conn.execute(statement)
-        self._conn.commit()
+        # 启动迁移与其它进程的正常写入并发时可能撞锁；死锁是瞬时的，退避重试即可，
+        # 不能因为一次锁冲突就让服务起不来。
+        import time as _time
+        for attempt in range(4):
+            try:
+                for statement in statements:
+                    self._conn.execute(statement)
+                self._conn.commit()
+                return
+            except psycopg.errors.DeadlockDetected:
+                self._conn.rollback()
+                if attempt == 3:
+                    raise
+                _time.sleep(0.5 * (attempt + 1))
 
     def execute(self, statement: str, parameters: Iterable[Any] = ()) -> CompatCursor:
         query = statement.strip()
@@ -274,15 +291,23 @@ class Connection:
             query += " RETURNING id"
         cursor = self._conn.execute(query, tuple(parameters))
         lastrowid = cursor.fetchone()[0] if return_id else None
+        if postgres_mirror.is_mirrorable(query):
+            self._mirror_batch.append((query, tuple(parameters)))
         return CompatCursor(cursor, lastrowid)
 
     def commit(self) -> None:
         self._conn.commit()
+        if self._mirror_batch:
+            batch = self._mirror_batch
+            self._mirror_batch = []
+            postgres_mirror.enqueue(batch)
 
     def rollback(self) -> None:
+        self._mirror_batch.clear()
         self._conn.rollback()
 
     def close(self) -> None:
+        self._mirror_batch.clear()
         self._conn.close()
 
 
@@ -355,8 +380,10 @@ class PooledConnection(Connection):
         self._conn = raw
         self._pool = pool
         self._released = False
+        self._mirror_batch: list[tuple[str, tuple]] = []
 
     def close(self) -> None:
+        self._mirror_batch.clear()
         if not self._released:
             self._released = True
             self._pool.release(self._conn)

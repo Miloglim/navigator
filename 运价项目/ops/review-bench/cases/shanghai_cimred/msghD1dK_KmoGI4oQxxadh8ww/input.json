@@ -5,6 +5,33 @@
  "group_cid": "cidYN3jjoCKhTCsamLi1tMCJA==",
  "message_time": "2026-11-27 11:53:24",
  "sender": "张佳伟",
+ "group_profile": {
+  "carriers": [
+   "OSL",
+   "EMC",
+   "YML",
+   "ESL",
+   "HMM",
+   "WHL",
+   "CMA"
+  ],
+  "routes": [
+   "红海",
+   "印巴",
+   "中东"
+  ],
+  "senders": {
+   "方丹丹Rita": "上海红海、印巴和中东文字报价、现舱及船期",
+   "张佳伟": "上海印巴/红海/中东价格和现舱"
+  },
+  "templates": [
+   "rate_text",
+   "space_text",
+   "price_table"
+  ],
+  "image_expect": "space",
+  "forwards_to": []
+ },
  "text": "[图片消息](mediaId=@lQLPJv9PZ-6f2B3NAw_NBWywKxVPUqmlt7AK2Gb8Zw1iAA)现舱@所有人",
  "own_text": "[图片消息](mediaId=@lQLPJv9PZ-6f2B3NAw_NBWywKxVPUqmlt7AK2Gb8Zw1iAA)现舱@所有人",
  "quoted_text": "",

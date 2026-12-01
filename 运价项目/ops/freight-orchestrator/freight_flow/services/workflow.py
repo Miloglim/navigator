@@ -42,7 +42,8 @@ def coverage(records, inventory, port_groups=None):
     """Compare evidence cells while allowing explicit source groups and finer candidates."""
     def container(value):
         aliases = {"40HQ": "40HQ/HC", "40HC": "40HQ/HC", "45HQ": "45HQ/HC", "45HC": "45HQ/HC"}
-        return aliases.get(value.upper().strip(), value.upper().strip())
+        value = text(value)
+        return aliases.get(value.upper(), value.upper())
     def text(value):
         return str(value or "").strip()
     def folded(value):
@@ -55,12 +56,26 @@ def coverage(records, inventory, port_groups=None):
         return str(int(match.group(1))) if match else value
     def grouped(value):
         return port_groups.get(text(value), set()) if isinstance(port_groups, dict) else set()
+    country_tail = re.compile(r"^(.*?),\s*([A-Za-z][A-Za-z .'()/-]{1,24})$")
+    def loose(value):
+        return re.sub(r"[^0-9a-z]", "", folded(value))
+    def split_country(value):
+        match = country_tail.match(text(value))
+        return (match.group(1), match.group(2)) if match else (text(value), "")
     def port_matches(candidate, observed, groups):
         candidate, observed = text(candidate), text(observed)
         if folded(candidate) == folded(observed):
             return True
+        # 图片常带国家后缀（"Poti, Georgia"、"Milano, IT"）或连字符差异；
+        # 只在其中一侧带后缀时用去标点后的主名比对，避免把同名异国港口混在一起。
+        cand_base, cand_tail = split_country(candidate)
+        obs_base, obs_tail = split_country(observed)
+        if (cand_tail or obs_tail) and loose(cand_base) == loose(obs_base):
+            return True
         members = groups.get(candidate, set()) if isinstance(groups, dict) else set()
-        return folded(observed) in {folded(member) for member in members}
+        if not members:
+            members = groups.get(cand_base, set()) if isinstance(groups, dict) else set()
+        return any(loose(obs_base) == loose(split_country(member)[0]) for member in members)
     def label_matches(candidate, observed):
         observed = folded(observed)
         if not observed:
@@ -105,8 +120,14 @@ def coverage(records, inventory, port_groups=None):
                                   and re.search(r'[\u4e00-\u9fff]', observed_pod))
             if not bilingual_evidence:
                 return False
-        if container(record.get("柜型", record.get("container", ""))) != container(cell.get("container", cell.get("柜型", ""))):
-            return False
+        record_container = container(record.get("柜型", record.get("container", "")))
+        cell_container = container(cell.get("container", cell.get("柜型", "")))
+        if record_container != cell_container:
+            # 柜型是全局规则允许的参照反推项（AI判断=是）；独立盘点没有柜型列时
+            # 不能因此判整格缺失，但非推断值仍必须逐字相符。
+            inferred = text(record.get("AI判断")).lower() in ("是", "true", "1")
+            if not (inferred and not cell_container):
+                return False
         if not space:
             record_price = record.get("海运费USD", record.get("价格USD", record.get("price", "")))
             if price(record_price) != price(cell.get("price", cell.get("海运费USD", ""))):

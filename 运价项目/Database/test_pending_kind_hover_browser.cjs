@@ -8,9 +8,11 @@ const fs = require('node:fs');
     const page = await browser.newPage({viewport: {width: 1440, height: 900}});
     await page.route('**/api/**', route => route.fulfill({json: {ok: true, data: {rows: []}}}));
     await page.goto('http://127.0.0.1:8795/', {waitUntil: 'networkidle'});
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       S.auth = {user_id: 'kind-hover-fixture', role: 'admin', views: ['sales', 'ops', 'config', 'account', 'monitor']};
+      S.role = 'ops';
       $('auth-modal').hidden = true;
+      await switchRole('ops');
       document.querySelectorAll('.view').forEach(view => view.classList.remove('active'));
       $('view-ops').classList.add('active');
       $('view-ops').hidden = false;

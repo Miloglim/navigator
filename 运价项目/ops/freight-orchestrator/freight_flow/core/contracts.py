@@ -17,7 +17,7 @@ class Reply(TypedDict, total=False):
     data: object
     error: str
 
-VERSION = "0.26.0"
+VERSION = "0.26.2"
 HOST = "127.0.0.1"
 PORT = 8797
 RUNS_PATH = "/api/runs"

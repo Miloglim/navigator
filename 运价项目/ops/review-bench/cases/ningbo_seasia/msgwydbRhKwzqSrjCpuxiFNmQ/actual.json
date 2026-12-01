@@ -1,0 +1,38 @@
+{
+ "records": [
+  {
+   "起运港": "Ningbo",
+   "目的港": "Laem Chabang",
+   "船司": "JINJIANG",
+   "柜型": "40HQ/HC",
+   "海运费USD": "1450",
+   "备注": "外配成本；锦江仓位；开港、保舱、现成；FT14+7完整原文，按合计21天填写目免；原图另载中文船名通兰、UN代码UN9945411；码头北二集司为图中起运码头信息；进箱开始2026-11-27 22:00:01、进箱结束2026-11-30 10:00:01，均非ETD",
+   "船名航次": "MILD ORCHID / 2647S",
+   "舱位类型": "现舱",
+   "目免": 21,
+   "AI判断": "是",
+   "有效期起": "2026-11-27",
+   "有效期止": "2026-12-04",
+   "船期ETD": "",
+   "航线服务": "",
+   "价格分类": "外配成本",
+   "币种": "USD",
+   "消息原文": "捡漏王来了[爆竹][图片消息](mediaId=@lQLPJxa3KFB7KW1nzQWHsMDj3wn1cAdbCthS7vO3GwA)**开港 保舱**  **林查班**现成  ** 1450/40HQ 外配成本  **锦江仓位 FT14+7",
+   "消息ID": "msgwydbRhKwzqSrjCpuxiFNmQ==",
+   "消息时间": "2026-11-27 10:25:47",
+   "来源群": "宁波--东南亚询价群",
+   "来源群ID": "ciduMjHNFz3Kv8WdaVL15URuQ==",
+   "发送人": "章姮DORA",
+   "发送人ID": "DsNP5Yd2x1XhQBtpVgR9qKBA3uxAdDawr",
+   "发送人OpenID": "DsNP5Yd2x1XhQBtpVgR9qKBA3uxAdDawr",
+   "图片名": "@lQLPJxa3KFB7KW1nzQWHsMDj3wn1cAdbCthS7vO3GwA.png",
+   "_运输方式已判定": true,
+   "_source_row": "text:1",
+   "航线": "",
+   "柜型细分": "",
+   "_table": "rate",
+   "_review_status": "approved",
+   "_check_status": "passed"
+  }
+ ]
+}

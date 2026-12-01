@@ -1,0 +1,63 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>内询单卡片预览</title>
+<style>
+:root{--font-body:"Microsoft YaHei UI","PingFang SC",sans-serif;--primary:#1b4a63;}
+body{margin:0;background:#f3f5f7;font-family:var(--font-body);color:#243746;padding:16px;}
+.cq-list{display:grid;gap:6px;padding:4px 8px 10px;background:#fff;max-width:1180px;margin:0 auto;}
+.cq-card{border:1px solid #dcdcdc;background:#fff;}
+.cq-main{padding:8px 20px;}
+.cq-tds{display:flex;align-items:center;gap:14px;padding-bottom:8px;min-width:0;}
+.cq-td{min-width:0;font-size:13px;color:#333;}
+.cq-td small{margin-left:4px;color:#8c9aa6;font-size:11px;}
+.cq-carrier{width:104px;flex:none;}
+.cq-route{width:196px;flex:none;display:flex;align-items:center;gap:6px;font-weight:700;}
+.cq-arrow{color:#9aa7b2;font-weight:400;}
+.cq-schedule{width:168px;flex:none;}
+.cq-validity{width:112px;flex:none;}
+.cq-etd{width:112px;flex:none;color:#4a5a68;}
+.cq-owner{width:88px;flex:none;}
+.cq-ops{margin-left:auto;display:flex;align-items:center;gap:12px;flex:none;}
+.cq-more,.cq-detail-btn{border:1px solid #cfd8e0;background:#fff;color:#2b4a63;border-radius:3px;padding:2px 8px;font:500 12px/1.6 var(--font-body);cursor:pointer;}
+.cq-prices{display:flex;align-items:center;border-top:1px dashed #dcdcdc;padding-top:7px;font-size:12px;color:#333;}
+.cq-price-label{width:495px;flex:none;padding-right:32px;text-align:right;color:#5b6b78;}
+.cq-price{width:90px;flex:none;font-weight:600;font-variant-numeric:tabular-nums;}
+.cq-sub{border-top:1px solid #e6e6e6;background:#fafbfc;padding:4px 20px 10px;}
+.cq-sub-table{width:100%;border-collapse:collapse;font-size:12px;}
+.cq-sub-table th{padding:6px;color:#5b6b78;font-weight:600;text-align:left;white-space:nowrap;}
+.cq-sub-table td{padding:6px;border-top:1px solid #eef1f5;white-space:nowrap;color:#333;}
+.cq-sub-price{font-weight:600;font-variant-numeric:tabular-nums;}
+</style></head><body>
+<div class="cq-list">
+  <section class="cq-card"><div class="cq-main">
+    <div class="cq-tds">
+      <div class="cq-td cq-carrier"><b>CMA</b></div>
+      <div class="cq-td cq-route"><span>Shanghai</span><span class="cq-arrow">→</span><span>Santos</span></div>
+      <div class="cq-td cq-schedule"><strong>最快32天</strong><small>共4个船期</small></div>
+      <div class="cq-td cq-validity">11-25 ~ 12-15</div>
+      <div class="cq-td cq-etd">12-05 / 12-12</div>
+      <div class="cq-td cq-owner">张楠</div>
+      <div class="cq-ops"><label><input type="checkbox"></label><button class="cq-more">更多运价 (3)</button><button class="cq-detail-btn">详情</button></div>
+    </div>
+    <div class="cq-prices"><span class="cq-price-label">航管报价</span><span class="cq-price">2,350</span><span class="cq-price">3,420</span><span class="cq-price">3,560</span><span class="cq-price">—</span></div>
+  </div>
+  <div class="cq-sub"><table class="cq-sub-table"><thead><tr><th>选择</th><th>更新</th><th>船期</th><th>有效期</th><th>ETD</th><th>20GP</th><th>40GP</th><th>40HQ</th><th>NOR</th><th>价格负责人</th></tr></thead><tbody>
+    <tr><td><input type="checkbox"></td><td>11-27 09:12</td><td><strong>最快32天</strong><small>共4个船期</small></td><td>11-25 ~ 12-15</td><td>12-05</td><td class="cq-sub-price">2,350</td><td class="cq-sub-price">3,420</td><td class="cq-sub-price">3,560</td><td class="cq-sub-price">—</td><td>张楠</td></tr>
+    <tr><td><input type="checkbox"></td><td>11-27 09:12</td><td><strong>最快34天</strong><small>共2个船期</small></td><td>11-25 ~ 12-15</td><td>12-12</td><td class="cq-sub-price">2,380</td><td class="cq-sub-price">3,450</td><td class="cq-sub-price">3,590</td><td class="cq-sub-price">—</td><td>张楠</td></tr>
+  </tbody></table></div>
+  <div class="cq-detail" hidden></div>
+  </section>
+  <section class="cq-card"><div class="cq-main">
+    <div class="cq-tds">
+      <div class="cq-td cq-carrier"><b>EMC</b><small>历史</small></div>
+      <div class="cq-td cq-route"><span>Ningbo</span><span class="cq-arrow">→</span><span>Buenaventura</span></div>
+      <div class="cq-td cq-schedule"><strong>最快28天</strong><small>共2个船期</small></div>
+      <div class="cq-td cq-validity">11-20 ~ 12-10</div>
+      <div class="cq-td cq-etd">11-30</div>
+      <div class="cq-td cq-owner">—</div>
+      <div class="cq-ops"><label><input type="checkbox"></label><button class="cq-detail-btn">详情</button></div>
+    </div>
+    <div class="cq-prices"><span class="cq-price-label">航管报价</span><span class="cq-price">1,980</span><span class="cq-price">2,860</span><span class="cq-price">3,010</span><span class="cq-price">—</span></div>
+  </div>
+  <div class="cq-detail" hidden></div>
+  </section>
+</div>
+</body></html>

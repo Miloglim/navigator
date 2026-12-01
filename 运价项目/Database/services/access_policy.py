@@ -1,5 +1,6 @@
 """Pure account capabilities. Database state and HTTP details are supplied by callers."""
 import ipaddress
+from urllib.parse import urlparse
 
 from core.contracts import (ROLE_SUPERADMIN, ROLE_ADMIN, ROLE_OPERATOR, ROLE_SALES, SALES_SCOPED_GET,
     OPS_OWNERSHIP_GET, OWNERSHIP_QUERY_PARAM, OWNERSHIP_MINE, OWNERSHIP_ALL)
@@ -11,6 +12,40 @@ ROLE_VIEWS = {
     ROLE_SALES: ("sales", "account"),
 }
 SESSION_SECURITY_FIELDS = ("role", "active", "password_hash")
+
+# Proxies allowed to terminate TLS for us: loopback, RFC1918 and the cloud
+# shared address range used by internal load balancers.
+DEFAULT_TRUSTED_PROXY_NETWORKS = ("127.0.0.1/32", "::1/128", "10.0.0.0/8",
+                                  "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
+
+
+def parse_networks(raw):
+    """Comma separated CIDRs; empty or invalid input falls back to the defaults."""
+    items = [item.strip() for item in str(raw or "").split(",") if item.strip()]
+    networks = []
+    for item in items:
+        try:
+            networks.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            continue
+    if networks:
+        return tuple(networks)
+    return tuple(ipaddress.ip_network(item) for item in DEFAULT_TRUSTED_PROXY_NETWORKS)
+
+
+def _trusted_proxy_peer(peer, networks=None):
+    try:
+        address = ipaddress.ip_address(str(peer or "").strip())
+    except (ValueError, TypeError):
+        return False
+    if address.is_private:
+        return True
+    for network in (networks or DEFAULT_TRUSTED_PROXY_NETWORKS):
+        if isinstance(network, str):
+            network = ipaddress.ip_network(network)
+        if network.version == address.version and address in network:
+            return True
+    return False
 
 
 def account_identity(row):
@@ -37,25 +72,64 @@ def scoped_sales_query(path, query, session):
     return result
 
 
-def browser_write_allowed(origin, fetch_site, host, secure=False):
-    """Browser cookie writes must come from this origin; CLI requests have no Origin."""
+def normalize_origin(value):
+    """scheme://host[:port] lowercased, default ports and trailing slashes removed."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parts = urlparse(text)
+    except ValueError:
+        return ""
+    scheme = (parts.scheme or "").lower()
+    host = (parts.hostname or "").lower()
+    if scheme not in ("http", "https") or not host:
+        return ""
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        return "%s://%s:%d" % (scheme, host, port)
+    return "%s://%s" % (scheme, host)
+
+
+def parse_origins(raw):
+    """Comma separated absolute origins; duplicates and malformed entries are dropped."""
+    origins = []
+    for item in str(raw or "").split(","):
+        value = normalize_origin(item)
+        if value and value not in origins:
+            origins.append(value)
+    return tuple(origins)
+
+
+def origin_allowed(origin, host="", secure=False, allowed_origins=()):
+    """A browser Origin is accepted when it matches a configured public origin."""
+    candidate = normalize_origin(origin)
+    if not candidate:
+        return True
+    configured = tuple(allowed_origins or ())
+    if configured:
+        return candidate in configured
+    expected = normalize_origin(("https://" if secure else "http://") + str(host or ""))
+    return bool(expected) and candidate == expected
+
+
+def browser_write_allowed(origin, fetch_site, host, secure=False, allowed_origins=()):
+    """Browser cookie writes must come from an accepted origin; CLI requests carry none."""
     if fetch_site == "cross-site":
         return False
-    if origin:
-        return origin == ("https://" if secure else "http://") + host
-    return True
+    return origin_allowed(origin, host=host, secure=secure, allowed_origins=allowed_origins)
 
 
-def secure_transport(tls=False, peer="", forwarded_proto="", trusted_proxy_https=False):
-    """Treat an HTTPS proxy as secure only when explicitly enabled for a private peer."""
+def secure_transport(tls=False, peer="", forwarded_proto="", trusted_proxy_https=False, trusted_networks=None):
+    """Treat an HTTPS proxy as secure only when explicitly enabled for a trusted peer."""
     if tls:
         return True
     if not trusted_proxy_https:
         return False
-    try:
-        if not ipaddress.ip_address(peer).is_private:
-            return False
-    except (ValueError, TypeError):
+    if not _trusted_proxy_peer(peer, trusted_networks):
         return False
     return str(forwarded_proto).split(",", 1)[0].strip().lower() == "https"
 

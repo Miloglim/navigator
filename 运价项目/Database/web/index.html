@@ -4,9 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Milogin's Navigator · 海运运价工作台</title>
-<link rel="icon" href="/favicon.svg?v=8" type="image/svg+xml">
-<link rel="icon" href="/favicon-32.png?v=8" sizes="32x32" type="image/png">
-<link rel="icon" href="/favicon.ico?v=8" sizes="32x32">
+<link rel="icon" href="/favicon.svg?v=9" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png?v=9" sizes="32x32" type="image/png">
+<link rel="icon" href="/favicon.ico?v=9" sizes="32x32">
 <style>
 @font-face{font-family:Outfit;font-style:normal;font-weight:300 700;font-display:swap;src:url('/assets/fonts/outfit-latin-wght-normal.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:Outfit;font-style:normal;font-weight:300 700;font-display:swap;src:url('/assets/fonts/outfit-latin-ext-wght-normal.woff2') format('woff2');unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
@@ -39,6 +39,7 @@
   --amber-soft: #fffbeb;
   --green: #059669;
   --green-soft: #ecfdf5;
+  --price-red: #ff4800;
   --growth: var(--primary);
   --role-superadmin: #b45309;
   --role-admin: #6d28d9;
@@ -392,10 +393,14 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales .sales-feedback-button:hover, #view-sales .sales-feedback-button:focus-visible { opacity:1; }
 #view-sales .sales-feedback-button[data-editing="1"] { background:#eaf7ed; border-color:#8bc99c; color:#24663a; opacity:1; }
 #view-sales .sales-feedback-button:focus-visible { outline-color:var(--navy); }
-#view-sales .sales-rate-actions .sales-disclosure:not(.sales-feedback-button):not(.sales-feedback-cancel):hover { background:#eef4f8; border-color:#9fb4c5; color:var(--ink); }
+ #view-sales .sales-rate-actions .sales-disclosure:not(.sales-feedback-button):not(.sales-feedback-cancel):not(.sales-item-delete-button):hover { background:#eef4f8; border-color:#9fb4c5; color:var(--ink); }
 #view-sales .sales-feedback-cancel { display:inline-flex; align-items:center; justify-content:center; width:30px; min-width:30px; height:30px; min-height:30px; padding:0; margin:0; border:1px solid #d9b4b1; border-radius:4px; background:#fff; color:#a33a32; font:700 18px/1 var(--font-body); cursor:pointer; }
 #view-sales .sales-feedback-cancel[hidden] { display:none; }
 #view-sales .sales-feedback-cancel:hover { border-color:#c9827d; background:#fff7f6; color:#8d241d; }
+ #view-sales .sales-item-delete-button { display:inline-flex; align-items:center; justify-content:center; width:30px; min-width:30px; height:28px; min-height:28px; padding:0; margin:0; flex:none; background:#fff; border:1px solid #e1b8b4; color:#a33a32; }
+ #view-sales .sales-item-delete-button:hover, #view-sales .sales-item-delete-button:focus-visible { background:#fff7f6; border-color:#c9827d; color:#8d241d; }
+ #view-sales .sales-item-delete-button:disabled { opacity:.45; cursor:default; }
+ #view-sales .sales-item-delete-button svg { width:14px; height:14px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 #view-ops .mg-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 @media (prefers-reduced-motion:reduce) { #view-sales .sales-disclosure-arrow, #view-sales .sales-disclosure { transition:none; } }
 
@@ -587,7 +592,7 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales .sales-rate-group-detail-table col.sales-action-col { width:12%; }
 #view-sales .sales-rate-group-detail-table thead { background:#d2dde7; }
 #view-sales .sales-rate-group-detail-table th { padding:9px 5px;border-bottom:1px solid #b8c7d4;color:#455d70;font-size:11.5px;line-height:1.3; }
-#view-sales .sales-rate-group-detail-table .qrow > td { padding:5px;background:#f2f6f9;border-bottom:1px solid #d4dfe8;font-size:13px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+#view-sales .sales-rate-group-detail-table .qrow > td { padding:5px;background:#f2f6f9;border-bottom:1px solid #d4dfe8;font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 #view-sales .sales-rate-group-detail-table .qrow:nth-child(even) > td { background:#ebf1f6; }
 #view-sales .sales-rate-group-detail-table .qrow:hover > td { background:#e1ebf3; }
 #view-sales .sales-rate-group-detail-table th.sales-rate-price-head,
@@ -599,7 +604,7 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales .sales-rate-group-detail-table .sales-port-matches,
 #view-sales .sales-rate-group-detail-table .sales-validity.sales-validity-future,
 #view-sales .sales-rate-group-detail-table .sales-message-column { color:#526a7c; }
-#view-sales .sales-rate-group-detail-table .qrow > td.price { color:#fa8c16; font-weight:700; }
+#view-sales .sales-rate-group-detail-table .qrow > td.price { color:var(--price-red); font-weight:700; }
 @media(max-width:700px) { #sales-source-local-head { flex-wrap:wrap; padding:7px 10px; } #sales-source-local-head .sales-source-toggle { flex-basis:100%; padding:4px 0; } .sales-rate-group-actions { padding-left:15px; } .sales-rate-group-button { padding-inline:7px; } }
 .sales-source-more-note { padding:8px 12px; color:var(--ink-muted); font:400 11px/1.5 var(--font-body); }
 .sales-source-body { min-width:0; }
@@ -622,7 +627,7 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 @media (prefers-reduced-motion:reduce) { .company-rate-status.is-loading::before, .company-rate-status.is-loading::after { animation:none; } }
 .company-rate-list { display:grid; gap:6px; }
 .company-rate-row { display:grid; grid-template-columns:minmax(90px,1fr) minmax(140px,2fr) auto; gap:8px 14px; align-items:center; padding:7px 0; border-top:1px solid #edf1f5; font-size:12px; }
-.company-rate-price { font:600 14px/1.3 var(--font-mono); color:var(--navy); text-align:right; }
+.company-rate-price { font:600 14px/1.3 var(--font-mono); color:var(--price-red); text-align:right; }
 .company-rate-source .drow[hidden] { display:none !important; }
 .company-mapping-summary { margin:8px; font-size:12px; line-height:1.8; overflow-wrap:anywhere; }
 .company-mapping-summary summary { cursor:pointer; color:var(--ink-muted); }
@@ -649,7 +654,7 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales #company-rate-company .company-rate-table th,
 #view-sales #company-rate-company .company-rate-table .qrow > td { padding-left:5px; padding-right:5px; }
  #view-sales #company-rate-company .company-rate-table th { padding:8px 5px; font-size:11.5px; letter-spacing:normal; line-height:1.3; }
- #view-sales #company-rate-company .company-rate-table .qrow > td { padding-top:5px; padding-bottom:5px; font-size:13px; line-height:1.4; }
+ #view-sales #company-rate-company .company-rate-table .qrow > td { padding-top:5px; padding-bottom:5px; font-size:12px; line-height:1.4; }
 #view-sales #company-rate-company .company-rate-table th.company-carrier-head,
 #view-sales #company-rate-company .company-rate-table th.company-route-head,
 #view-sales #company-rate-company .company-rate-table th.company-schedule-head,
@@ -661,16 +666,109 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales #company-rate-company .company-rate-table th.company-action-head { width:auto;min-width:0; }
 #view-sales #company-rate-company .company-rate-table .qrow > td:not([data-label="起运港 / 目的港"]):not(.quote-pick-cell):not(:last-child) { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; }
 #view-sales #company-rate-company .company-rate-table .company-route-cell { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; word-break:break-word; }
- #view-sales #company-rate-company .company-rate-table .company-route-cell .company-route-line { display:block !important; min-width:0; margin:0 !important; padding:0; font-size:13px; line-height:1.4; white-space:nowrap; }
+ #view-sales #company-rate-company .company-rate-table .company-route-cell .company-route-line { display:block !important; min-width:0; margin:0 !important; padding:0; font-size:12px; line-height:1.4; white-space:nowrap; }
 #view-sales #company-rate-company .company-rate-table .company-route-cell .company-route-line + .company-route-line { margin-top:3px !important; }
 .company-route-cell .company-route-name { min-width:0; font-weight:700; overflow-wrap:anywhere; }
+/* 公司内询单同款卡片（数值取自 work.yqn.com 生产包 main.css） */
+.cq-list { display:grid; gap:0; padding:0; }
+.cq-header { background:#fafbfc; color:var(--ink-muted); border-bottom:1px solid #e3e8ed; display:flex; align-items:center; padding:10px 20px; font:600 11px/1 var(--font-body); letter-spacing:.4px; text-align:center; }
+.cq-card { border:1px solid #e0e6ec; border-radius:4px; background:#fff; margin:6px 8px 7px; box-shadow:0 1px 2px rgba(15,43,70,.035); }
+.cq-main { height:74px; box-sizing:border-box; padding:8px 20px 6px; }
+.cq-tds { display:flex; align-items:center; flex-wrap:wrap; padding-bottom:8px; min-width:0; }
+.cq-td { box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; padding-right:8px; min-width:0; font-size:12px; text-align:center; overflow:hidden; }
+.cq-carrier { flex:0 0 8%; }
+.cq-route { flex:0 0 10%; }
+.cq-schedule { flex:0 0 12%; }
+.cq-validity { flex:0 0 10%; }
+.cq-owner { flex:0 0 8%; }
+.cq-price-col { flex:0 0 7%; }
+.cq-ops { flex:1 1 14%; min-width:120px; display:flex; align-items:center; justify-content:flex-end; gap:10px; }
+.cq-h { box-sizing:border-box; padding-right:8px; min-width:0; text-align:center; white-space:nowrap; }
+.cq-h-carrier { flex:0 0 8%; }
+.cq-h-route { flex:0 0 10%; }
+.cq-h-schedule { flex:0 0 12%; }
+.cq-h-validity { flex:0 0 10%; }
+.cq-h-owner { flex:0 0 8%; }
+.cq-h-price { flex:0 0 7%; }
+.cq-h-ops { flex:1 1 14%; min-width:120px; text-align:right; }
+.company-card-sort-head { display:flex; align-items:center; justify-content:center; }
+.company-card-sort-button { width:100%; min-width:0; margin:0; padding:3px 2px; justify-content:center; text-align:center; line-height:1; }
+.company-card-sort-button .sales-sort-arrow { flex:none; transform:translateY(.5px); }
+.cq-header { flex-wrap:wrap; }
+@media (max-width:1200px) {
+  .cq-ops, .cq-h-ops { flex:1 1 100%; min-width:0; margin-top:6px; }
+}
+@media (max-width:820px) {
+  .cq-list,.cq-card,.cq-main,.cq-tds,.cq-sub,.cq-detail { min-width:0; max-width:100%; }
+  .cq-card { width:calc(100% - 8px); box-sizing:border-box; margin-inline:4px; }
+  .cq-main { height:auto; padding:8px 10px; }
+  .cq-tds { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px 6px; padding:4px 0 8px; align-items:center; }
+  .cq-td,.cq-h { width:auto; min-width:0; padding-right:0; flex:none; }
+  .cq-carrier,.cq-route,.cq-schedule,.cq-validity,.cq-price-col,.cq-owner { grid-column:auto; }
+  .cq-price { font-size:14px; line-height:1.35; }
+  .cq-ops { grid-column:1/-1; min-width:0; margin-top:2px; justify-content:flex-end; }
+  .cq-sub { overflow:hidden; }
+  .cq-sub-body { width:100%; margin:0; padding:6px 8px 8px; }
+  .cq-sub .cq-sub-detail-row .cq-detail { position:sticky; left:0; width:calc(100vw - 40px); max-width:calc(100vw - 40px); box-sizing:border-box; }
+  .cq-header { display:none; }
+}
+.cq-carrier, .cq-route, .cq-validity { font-weight:700; }
+.cq-carrier b, .cq-route b, .cq-validity b { font-weight:700; }
+.cq-main { position:relative; }
+.cq-price { display:block; color:var(--price-red); font-size:16px; font-weight:600; line-height:17px; }
+.cq-price.is-empty { color:#bbb; font-size:13px; font-weight:400; }
+.cq-route-lines { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; line-height:1.4; }
+.cq-route-lines b { display:block; max-width:100%; overflow:hidden; line-height:1.4; text-overflow:ellipsis; white-space:nowrap; }
+.cq-carrier > a, .cq-carrier > span, .cq-owner > a, .cq-owner > span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cq-validity .sales-validity, .cq-validity .sales-validity span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cq-link { font-size:12px; color:#0081ff; white-space:nowrap; cursor:pointer; background:none; border:0; padding:0; font-family:inherit; }
+.cq-sub { position:relative; border-top:1px solid #e4e9ee; box-shadow:inset 0 8px 10px -10px rgba(15,43,70,.13),inset 0 -8px 10px -10px rgba(15,43,70,.09); }
+.cq-sub-body { padding:6px 20px 8px; background:#f8fafc; overflow-x:auto; overscroll-behavior-inline:contain; }
+.cq-sub table { width:100%; min-width:900px; border-collapse:collapse; table-layout:fixed; }
+.cq-sub th { font-size:12px; font-weight:600; text-align:center; padding:6px 4px; border-bottom:1px solid #d7dadd; white-space:nowrap; }
+.cq-sub td { font-size:12px; vertical-align:middle; text-align:center; padding:4px; background:transparent; border-bottom:1px solid #e9edf1; line-height:1.25; }
+.cq-sub tr[data-company-entry]:nth-last-child(2) > td { border-bottom:0; }
+.cq-sub tr[data-company-entry]:has(+ .cq-sub-detail-row:not([hidden])) > td { border-bottom:1px solid #e9edf1; }
+.cq-sub tr[data-company-entry]:hover td { background:#f2f6f9; }
+.cq-sub td:first-child { padding-inline:0; text-align:center; }
+.cq-sub td:first-child .quote-pick { width:14px; height:14px; }
+.cq-sub td:last-child { text-align:right; padding-right:0; }
+.cq-sub td:last-child .sales-disclosure { margin-right:0; }
+.cq-sub .cq-sub-detail-row > td {
+  padding:0;
+  background:#f8fafc;
+  text-align:left;
+  vertical-align:middle;
+  border-top:0;
+  border-bottom:0;
+  box-shadow:inset 0 8px 10px -10px rgba(15,43,70,.12),inset 0 -8px 10px -10px rgba(15,43,70,.08);
+}
+.cq-sub .cq-sub-detail-row .cq-detail { padding:8px 16px; background:transparent; border-top:0; }
+.cq-sub .cq-sub-detail-row .company-detail { margin:0; border:0; border-radius:0; background:transparent; }
+.cq-sub .cq-sub-detail-row .company-detail-header { align-items:flex-start; }
+.cq-sub .company-schedule-line { display:block; font-size:11px; line-height:1.22; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cq-sub .company-schedule-line.is-primary { color:var(--ink); font-weight:650; }
+.cq-sub .company-schedule-cell { font-size:11px; line-height:1.22; }
+.cq-sub .sales-validity { line-height:1.2; }
+.cq-sub .cq-price { font-size:16px; margin-bottom:2px; }
+.cq-detail { border-top:1px dashed #dcdcdc; padding:10px 20px; }
+.cq-schedule .company-schedule-cell { width:100%; min-width:0; color:var(--ink-secondary); font-size:12px; line-height:1.45; }
+.cq-schedule .company-schedule-line { display:block; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cq-schedule .company-schedule-line.is-primary { color:var(--ink); font-weight:650; }
+.company-update-stamp { display:inline-flex; flex-direction:column; gap:1px; color:var(--ink-secondary); font:650 12px/1.25 var(--font-body); white-space:nowrap; }
+.company-update-stamp span:last-child { color:var(--ink-muted); font-size:10px; font-weight:500; }
+.company-update-inline { display:inline; color:var(--ink-secondary); font-weight:650; white-space:nowrap; }
+.company-inquiry-detail .company-detail-header { flex-wrap:nowrap; }
+.company-inquiry-detail .company-detail-origin { flex-wrap:nowrap; white-space:nowrap; }
+.cq-sub-detail-row .company-inquiry-detail { border-color:#e1e6eb; box-shadow:0 2px 8px rgba(15,43,70,.05); }
+.cq-sub-detail-row .company-inquiry-detail .company-detail-header { background:#f6f8fa; border-bottom-color:#e5e9ee; }
 #view-sales #company-rate-company .company-rate-table .qrow.company-carrier-group-start > td { border-top:1px solid #d8e2ea; }
  #view-sales #company-rate-company .company-rate-table .company-schedule-cell { padding-right:7px; color:var(--ink-secondary); font-size:12.5px; line-height:1.4; }
  #view-sales #company-rate-company .company-rate-table .company-schedule-cell strong { display:block; color:var(--ink); font-size:12.5px; font-weight:650; white-space:normal; overflow-wrap:anywhere; }
  #view-sales #company-rate-company .company-rate-table .company-schedule-cell small { display:block; margin-top:2px; color:var(--ink-muted); font:500 10.5px/1.3 var(--font-body); white-space:normal; overflow-wrap:anywhere; }
  #view-sales #company-rate-company .company-rate-table td[data-label="有效期"] { padding-left:7px; font-size:12.5px !important; }
  #view-sales #company-rate-company .company-rate-table .qrow > td.company-price-cell { padding-left:3px; padding-right:3px; text-align:center; font-size:14px !important; font-weight:650; white-space:nowrap; overflow:visible; text-overflow:clip; }
- #view-sales #company-rate-company .company-rate-table .qrow > td[data-label="承运人"] { font-size:13px; line-height:1.4; }
+ #view-sales #company-rate-company .company-rate-table .qrow > td[data-label="承运人"] { font-size:12px; line-height:1.4; }
  #view-sales #company-rate-company .company-rate-table .company-updated-cell { white-space:nowrap;font-size:12px !important;font-weight:700; }
 #view-sales #company-rate-company .company-rate-table .company-updated-cell .sales-validity { color:var(--ink-secondary);font-weight:650; }
  #view-sales #company-rate-company .company-rate-table .sales-rate-actions .sales-disclosure { font-size:12.5px; }
@@ -687,6 +785,23 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 .company-detail-meta span { overflow-wrap:anywhere; }
 #view-sales .company-detail-meta .sales-validity { display:inline-flex; flex-direction:row; gap:4px; white-space:nowrap; }
 .company-detail-close { margin-left:auto; padding:2px 0; border:0; background:transparent; color:var(--primary); cursor:pointer; font:600 12px/1.4 var(--font-body); white-space:nowrap; }
+.sales-detail-header-actions { display:flex; align-items:center; gap:8px; margin-left:auto; flex:none; }
+.sales-detail-header-actions .company-detail-close { margin-left:0; }
+.sales-detail-header-actions .sales-item-delete-button[hidden] { display:none; }
+#view-sales .sales-detail.system-info-enabled { overflow:visible; }
+.detail-system-wrap { position:relative; display:inline-flex; align-items:center; flex:none; }
+.detail-system-trigger { display:inline-grid; place-items:center; width:18px; height:18px; padding:0; border:0; border-radius:0; background:none; color:#a7b4c0; font:700 13px/1 var(--font-body); cursor:help; }
+.detail-system-trigger:hover, .detail-system-trigger:focus-visible { color:var(--primary); outline:none; }
+.detail-system-wrap::after { content:''; position:absolute; left:0; right:0; top:100%; height:10px; }
+.detail-system-popover { position:absolute; z-index:40; top:calc(100% + 8px); right:0; display:none; width:min(370px,calc(100vw - 24px)); max-height:320px; overflow:auto; padding:12px; border:1px solid #cbd6df; border-radius:6px; background:#fff; box-shadow:0 10px 28px rgba(15,43,70,.18); color:var(--ink); text-align:left; white-space:normal; }
+.detail-system-wrap:hover .detail-system-popover, .detail-system-wrap:focus-within .detail-system-popover { display:block; }
+.detail-system-popover > strong { display:block; margin-bottom:8px; color:var(--navy); font:700 12px/1.3 var(--font-body); }
+.detail-system-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 16px; margin:0; }
+.detail-system-fields dt { color:var(--ink-muted); font:500 10px/1.3 var(--font-body); }
+.detail-system-fields dd { margin:2px 0 0; overflow-wrap:anywhere; color:var(--ink); font:500 11px/1.45 var(--font-body); }
+.detail-system-id { display:grid; gap:3px; margin-top:10px; padding-top:9px; border-top:1px solid #e2e8ed; }
+.detail-system-id b { color:var(--ink-muted); font:600 10px/1.3 var(--font-body); }
+.detail-system-id .id-chip { width:max-content; max-width:100%; }
 .company-detail-close:hover, .company-detail-close:focus-visible { text-decoration:underline; }
 .company-detail-body { padding:14px 16px 18px; font-size:12px; line-height:1.65; color:var(--ink); }
 .company-detail-section + .company-detail-section { margin-top:18px; }
@@ -706,7 +821,7 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales .realtime-rate-table .qrow > td { white-space:normal; overflow-wrap:anywhere; }
 #view-sales .realtime-rate-table .qrow > td:nth-child(4), #view-sales .realtime-rate-table .qrow > td:nth-child(5) { padding:8px; }
 #view-sales .realtime-rate-table .qrow > td.realtime-ocean-price { white-space:nowrap; overflow:visible; text-overflow:clip; }
-#view-sales .realtime-rate-table .qrow > td.realtime-ocean-price.has-price { color:#fa8c16; font-weight:700; }
+#view-sales .realtime-rate-table .qrow > td.realtime-ocean-price.has-price { color:var(--price-red); font-weight:700; }
 .company-rate-source .detail-grid > [data-realtime-detail] { grid-column:1/-1; min-width:0; }
 @media(max-width:680px) { .company-detail dl { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:600px) { .company-rate-row { grid-template-columns:1fr auto; } .company-rate-row > :nth-child(2) { grid-column:1/-1; grid-row:2; } .sales-source-toggle { padding-inline:10px; }.sales-source-head-summary { overflow:hidden;text-overflow:ellipsis; }.sales-source-title { white-space:nowrap; } }
@@ -782,7 +897,6 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 .table-title-count { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-width:19px; height:19px; margin-left:6px; padding:0 5px; vertical-align:1px; border:1px solid #d7e0e8; border-radius:999px; background:#edf2f6; color:var(--ink-secondary); font:600 10px/1 var(--font-body); font-variant-numeric:tabular-nums; }
 .table-title-note { margin-left:10px; color:var(--ink-muted); font:400 11px/1.45 var(--font-body); }
 .sales-stage-bar { margin:0 0 6px; color:var(--ink-muted); font:500 11px/1.4 var(--font-body); }
-.sales-stage-default { margin-left:8px; border:0; background:none; color:var(--primary); font:600 11px/1.4 var(--font-body); cursor:pointer; padding:0; text-decoration:underline; }
 .table-toolbar .actions { display: flex; gap: 8px; }
 .source-group-legend { display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px 14px;color:var(--ink-muted);font-size:11px; }
 .source-group-legend-item { display:inline-flex;align-items:center;gap:6px;white-space:nowrap; }
@@ -806,7 +920,7 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 .data-table tbody tr:hover { background: var(--navy-soft); }
 .data-table .pod { font: 600 13px/1 var(--font-body); }
 .data-table .num { font: 500 13px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
-.data-table .price { font: 600 14px/1 var(--font-mono); }
+.data-table .price { font: 600 14px/1 var(--font-mono); color:var(--price-red); }
 .data-table .price.low { color: var(--green); }
 .data-table .price.high { color: var(--coral); }
 
@@ -832,17 +946,22 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 .badge-ai { background: #f3e8ff; color: #7c3aed; }
 .badge-spot { background:#fff4e5; color:#b54708; border:1px solid #fdba74; }
 .badge-spot.is-expired { background:#f4f6f7; color:#7c8b96; border-color:#d7e1e8; }
+.spot-plain { border:0; background:none; padding:0; font-weight:700; color:#fa8c16; white-space:nowrap; }
+.spot-plain-cell { text-align:center; }
 #view-sales .space-price-cell { white-space:nowrap; }
 .sales-space-history-toggle { display:inline-flex; align-items:center; gap:4px; margin-left:10px; color:#5b6b78; font:500 11.5px/1.4 var(--font-body); cursor:pointer; white-space:nowrap; }
 .sales-space-history-toggle input { margin:0; }
 #view-sales .spot-price { font:650 12px/1.4 var(--font-mono); color:#0f2b46; }
+#view-sales .spot-price.spot-priced { color:var(--price-red); font-weight:700; }
 #view-sales .spot-price.spot-ask { color:#8a97a0; font-weight:600; }
 #view-sales .spot-price.spot-reference { color:#5b6b78; font-weight:600; }
 #view-sales .spot-qty { margin-left:6px; color:#5b6b78; font:500 11px/1.4 var(--font-body); }
 .badge-sib { background: #e0f2fe; color: #0369a1; cursor: pointer; border: 1px solid #7dd3fc; }
 .badge-sib:hover { background: #bae6fd; }
 .sib-flash { outline: 3px solid #38bdf8; outline-offset: 2px; border-radius: 10px; }
-#pd-bulk { min-width:210px; }
+#pd-bulk { min-width:210px; position:relative; overflow:hidden; }
+.pd-bulk-fill { position:absolute; left:0; top:0; bottom:0; width:0; background:rgba(255,255,255,.22); transition:width .25s ease; pointer-events:none; }
+.pd-bulk-label { position:relative; }
 #pd-refresh { min-width:72px; }
 #pd-refresh[aria-disabled="true"] { opacity:.65; cursor:wait; }
 #pd-refresh[aria-busy="true"]::after { content:''; flex:none; width:10px; height:10px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; box-sizing:border-box; animation:pd-busy-spin .8s linear infinite; }
@@ -920,7 +1039,7 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales .sales-detail .sales-detail-section:not(.sales-detail-media) {
   background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-sm);
 }
-#view-sales .sales-local-rate-detail .company-detail-body > .sales-detail-terms-card { margin-bottom:16px; }
+#view-sales .sales-local-rate-detail .company-detail-body > .sales-detail-terms-card { margin-bottom:6px; }
 #view-sales .sales-local-rate-detail .company-detail-section .sales-detail-section:not(.sales-detail-terms-card) { padding:0; border:0; background:transparent; }
 #view-sales .sales-local-rate-detail .company-detail-section .sales-rate-source-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 20px; }
 #view-sales .sales-local-rate-detail .company-detail-section .detail-item .lbl { font-size:11px; margin-bottom:3px; }
@@ -930,20 +1049,20 @@ button, summary, [role="button"] { -webkit-user-select:none; user-select:none; -
 #view-sales .sales-local-rate-detail .company-detail-section.sales-detail-media { padding:0; }
 #view-sales .sales-detail .sales-detail-section.sales-detail-terms-card {
   background:#eef5fc; border-color:#b8cde3; border-left:4px solid #17486d;
-  padding-left:13px;
+  padding:4px 8px; border-left-width:3px;
 }
 #view-sales .sales-detail .sales-detail-media { padding:2px 0; }
 #view-sales .sales-detail .sales-detail-terms {
-  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; margin:0;
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 18px; margin:0;
 }
 #view-sales .sales-detail .sales-detail-terms > div {
-  display:grid; grid-template-columns:minmax(104px,38%) minmax(0,1fr); align-items:baseline;
-  gap:12px; min-width:0; padding:10px 0; border-bottom:1px solid #d4e1ee;
+  display:grid; grid-template-columns:96px minmax(0,1fr); align-items:baseline;
+  gap:6px; min-width:0; padding:2px 0; border-bottom:1px solid #d7e3ef;
 }
 #view-sales .sales-detail .sales-detail-terms > div:nth-last-child(-n+2) { border-bottom:0; }
-#view-sales .sales-detail .sales-detail-terms dt { color:var(--ink-secondary); font-size:12px; }
+#view-sales .sales-detail .sales-detail-terms dt { color:var(--ink-secondary); font-size:10.5px; line-height:1.2; }
 #view-sales .sales-detail .sales-detail-terms dd {
-  margin:0; color:var(--ink); font-size:13px; font-weight:600; line-height:1.5;
+  margin:0; color:var(--ink); font-size:12px; font-weight:600; line-height:1.25;
   white-space:pre-wrap; overflow-wrap:anywhere;
 }
 #view-sales .sales-detail .sales-detail-note { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.65; }
@@ -1484,7 +1603,7 @@ body.tutorial-open .tutorial-launch { display:none; }
 .pd-entry-row.cur > td { background:#edf4fc; }
 .pd-entry-row.cur > td:first-child { box-shadow:inset 3px 0 var(--navy); }
 .pd-entry-arrow { padding:0 5px; color:var(--ink-muted); }
-.pd-entry-price { font:700 16px/1.4 var(--font-mono); color:var(--navy); }
+.pd-entry-price { font:700 16px/1.4 var(--font-mono); color:var(--price-red); }
 .pd-price-match { display:inline; padding:1px 2px; border-radius:3px; color:inherit; pointer-events:none; text-decoration:underline dotted color-mix(in srgb,var(--navy) 55%,transparent); text-underline-offset:3px; }
 [data-pd-price-rid] { cursor:pointer; }
 [data-pd-price-rid]:hover,[data-pd-price-rid]:focus-visible,[data-pd-price-rid].is-active { background:#fff0a8; box-shadow:0 0 0 2px #e9c94f55; outline:none; }
@@ -1661,6 +1780,11 @@ body.tutorial-open .tutorial-launch { display:none; }
 .mg-rows .mg-row > td, .pd-gtable tr:not(.pd-gedit) > td {
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal;
 }
+#view-sales .sales-rate-table .qrow > td,
+#view-sales .realtime-rate-table .qrow > td,
+#view-sales .sales-space-table .sales-result-row > td {
+  font-family:var(--font-body); font-size:12px; line-height:1.4;
+}
 #view-sales .qrow > td.price, #view-sales .sales-result-row > td.price,
 .mg-rows .mg-row > td.price, .pd-entry-table .pd-entry-price,
 .pd-rate-table tr:not(.pd-gedit) > td.price,
@@ -1688,7 +1812,7 @@ body.tutorial-open .tutorial-launch { display:none; }
 #view-sales .sales-rate-table th:nth-child(8), #view-sales .sales-rate-table th:nth-child(9), #view-sales .sales-rate-table th:nth-child(10) { width:78px; }
 #view-sales .sales-rate-table th:nth-child(11) { width:76px; }
 #view-sales .sales-rate-table th:nth-child(12) { width:140px; }
-#view-sales .sales-rate-table th:last-child { width:100px; }
+ #view-sales .sales-rate-table th:last-child { width:136px; }
 #view-sales .realtime-rate-table th:nth-child(2) { width:8%; }
 #view-sales .realtime-rate-table th:nth-child(3),
 #view-sales .realtime-rate-table th:nth-child(4),
@@ -1718,7 +1842,7 @@ body.tutorial-open .tutorial-launch { display:none; }
 #view-sales .sales-space-table th:nth-child(3), #view-sales .sales-space-table th:nth-child(5), #view-sales .sales-space-table th:nth-child(7) { width:70px; }
 #view-sales .sales-space-table th:nth-child(6) { width:86px; }
 #view-sales .sales-space-table th:nth-child(8) { width:58px; }
-#view-sales .sales-space-table th:last-child { width:94px; }
+ #view-sales .sales-space-table th:last-child { width:132px; }
 #view-sales .sales-space-result-row .sales-rate-actions { display:flex; align-items:center; gap:4px; white-space:nowrap; }
 #view-sales .sales-local-space-table th:first-child { width:38px !important; }
 #view-sales .sales-local-space-table th:nth-child(2) { width:29% !important; }
@@ -1726,7 +1850,7 @@ body.tutorial-open .tutorial-launch { display:none; }
 #view-sales .sales-local-space-table th:nth-child(4) { width:11% !important; }
 #view-sales .sales-local-space-table th:nth-child(5) { width:13% !important; }
 #view-sales .sales-local-space-table th:nth-child(6) { width:9% !important; }
-#view-sales .sales-local-space-table th:last-child { width:86px !important; }
+ #view-sales .sales-local-space-table th:last-child { width:132px !important; }
 #view-sales .sales-local-space-table .space-route-main,
 #view-sales .sales-local-space-table .space-route-meta,
 #view-sales .sales-local-space-table .space-vessel-main { display:flex !important; margin:0 !important; white-space:normal !important; }
@@ -2002,7 +2126,7 @@ tbody.route-grp.collapsed tr:not(.route-head) { display: none; }
 .rcard .lane { font: 600 15px/1.3 var(--font-display); color: var(--navy); white-space:normal; overflow-wrap:anywhere; }
 .rcard .lane .arw { color: var(--ink-muted); font-weight: 400; margin: 0 4px; }
 .rcard .meta { min-width:0; font: 400 12px/1.5 var(--font-body); color: var(--ink-secondary); white-space:normal; overflow-wrap:anywhere; }
-.rcard .price { font: 600 24px/1 var(--font-mono); color: var(--navy); font-variant-numeric: tabular-nums; }
+.rcard .price { font: 600 24px/1 var(--font-mono); color: var(--price-red); font-variant-numeric: tabular-nums; }
 .rcard .price small { font: 400 12px/1 var(--font-body); color: var(--ink-muted); margin-left: 4px; }
 .rcard .tags { display:flex; min-width:0; gap:6px; flex-wrap:wrap; align-items:center; }
 .rcard .tags .badge { flex:0 0 auto; }
@@ -2536,7 +2660,7 @@ body:has(.avatar-dialog[open]) { overflow:hidden; }
 #view-sales .quote-single-editor th, #view-sales .quote-single-editor td { border:1px solid #dde5ee; padding:12px 16px; text-align:center; vertical-align:middle; font-size:16px; }
 #view-sales .quote-single-editor tbody td, #view-sales .quote-single-editor tfoot td { overflow-wrap:anywhere; word-break:break-word; }
 #view-sales .quote-single-editor tfoot td { text-align:left; padding:12px 16px; }
-#view-sales .quote-single-editor .quote-price-cell { color:#fa8c16; font-weight:700; }
+#view-sales .quote-single-editor .quote-price-cell { color:var(--price-red); font-weight:700; }
 #view-sales .quote-single-editor tbody th, #view-sales .quote-single-editor tfoot th { width:150px; background:#edf3f8; font-size:14px; font-weight:600; }
 @media (max-width:700px) { #view-sales .quote-single-editor .quote-table-shell { width:100%; min-width:0; max-width:100%; } #view-sales .quote-single-editor table { width:100%; min-width:0; max-width:100%; table-layout:fixed; } #view-sales .quote-single-editor .quote-single-corner { width:112px; min-width:112px; padding-left:8px; padding-right:8px; } #view-sales .quote-single-editor tbody th, #view-sales .quote-single-editor tfoot th { width:112px; } #view-sales .quote-single-editor th, #view-sales .quote-single-editor td { padding:10px 8px; font-size:14px; } #view-sales .quote-single-editor tbody th, #view-sales .quote-single-editor tfoot th { font-size:12px; } }
 #view-sales .quote-single-editor th { position:relative; transition:opacity 220ms ease; }
@@ -2670,9 +2794,9 @@ body:has(.avatar-dialog[open]) { overflow:hidden; }
 #view-sales .quote-date-wrap .sd-btn, #view-sales .quote-date-wrap .sd-btn.filled { flex:none; width:auto; min-width:0; min-height:0; padding:0; border:0; border-radius:0; background:transparent; color:inherit; box-shadow:none; font:inherit; text-align:center; white-space:nowrap; }
 #view-sales .quote-date-wrap .sd-btn:hover { color:var(--primary); text-decoration:underline; text-underline-offset:3px; }
 #view-sales .quote-date-wrap .sd-btn:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
-#view-sales .quote-edit-grid td.quote-price-cell { color:#fa8c16 !important; font-weight:700; }
-#view-sales .quote-single-editor td.quote-price-cell { color:#fa8c16 !important; font-weight:700; }
-#view-sales .quote-single-rates tbody tr:nth-child(4) td, #view-sales .quote-single-rates tbody tr:nth-child(5) td, #view-sales .quote-single-rates tbody tr:nth-child(6) td, #view-sales .quote-single-rates tbody tr:nth-child(7) td { color:#fa8c16; font-weight:700; }
+#view-sales .quote-edit-grid td.quote-price-cell { color:var(--price-red) !important; font-weight:700; }
+#view-sales .quote-single-editor td.quote-price-cell { color:var(--price-red) !important; font-weight:700; }
+#view-sales .quote-single-rates tbody tr:nth-child(4) td, #view-sales .quote-single-rates tbody tr:nth-child(5) td, #view-sales .quote-single-rates tbody tr:nth-child(6) td, #view-sales .quote-single-rates tbody tr:nth-child(7) td { color:var(--price-red); font-weight:700; }
 #view-sales .quote-edit-grid tbody tr:nth-child(even) { background:#f8fafc; }
 #view-sales .quote-edit-grid.quote-merge-cells tbody tr:nth-child(even) { background:#fff; }
 #view-sales .quote-edit-grid .quote-remark-cell { text-align:left; vertical-align:middle; background:#f8fafc; padding:12px 16px; }
@@ -3157,7 +3281,10 @@ function loadMonitorModule() {
     script.onerror = function(){ monitorScriptPromise = null; reject(new Error('运行中心模块加载失败')); };
     document.head.appendChild(script);
   });
-  monitorScriptPromise = Promise.all([monitorScriptPromise, loadLazyStylesheet('/assets/monitor.css?v=20261126-monitor-split','monitor-lazy-css')]);
+  const monitorLoad = monitorScriptPromise;
+  monitorLoad.catch(function(){ monitorScriptPromise = null; });
+  loadLazyStylesheet('/assets/monitor.css?v=20261126-monitor-split','monitor-lazy-css')
+    .catch(function(error){ console.warn('[monitor] style load failed', error); });
   return monitorScriptPromise;
 }
 const BATCH_IMPORT_SCRIPT_SRC = '/assets/batch-import.js?v=20261126-batch-split';
@@ -3186,7 +3313,10 @@ function loadAccountAdminModule() {
     script.onerror = function(){ accountAdminScriptPromise = null; reject(new Error('账号管理模块加载失败')); };
     document.head.appendChild(script);
   });
-  accountAdminScriptPromise = Promise.all([accountAdminScriptPromise, loadLazyStylesheet('/assets/account-admin.css?v=20261126-account-admin-split','account-admin-lazy-css')]);
+  const accountAdminLoad = accountAdminScriptPromise;
+  accountAdminLoad.catch(function(){ accountAdminScriptPromise = null; });
+  loadLazyStylesheet('/assets/account-admin.css?v=20261126-account-admin-split','account-admin-lazy-css')
+    .catch(function(error){ console.warn('[account-admin] style load failed', error); });
   return accountAdminScriptPromise;
 }
 const ROLE_VIEW_PROMISES = new Map();
@@ -3377,8 +3507,7 @@ async function init() {
     if (EMBED_SALES) switchRole('sales');
     const userId = S.auth.user_id;
     const cachedProfile = readCachedProfile(userId);
-    const restoredLastQuery = !salesQueryTouched && restoreLastSalesQuery();
-    if (restoredLastQuery) { S.useDefaults = false; S.sales.restoredLastQuery = true; }
+    // 不再恢复上次查询：页面打开一律使用个人默认条件，避免展示上一次的旧结果。
     if (cachedProfile && !S.sales.queried && !salesQueryHasUserInput()) {
       S.profile = cachedProfile;
       S.defaultsUser = userId;
@@ -3668,7 +3797,7 @@ function updateLocalSourceHeader(tab,total,status){
   if(title) title.textContent=labels[tab]||'钉钉群聊数据';
   const hasTotal=total!==null&&total!==undefined&&total!==''&&Number.isFinite(Number(total));
   if(summary){
-    summary.textContent=status+(hasTotal?' · '+Number(total)+' 条':'');
+    summary.textContent=status+(hasTotal?' · '+Number(total)+'条':'');
     summary.classList.toggle('is-complete',String(status||'').includes('已完成'));
   }
   updateSalesRateGroupButtons();
@@ -3749,9 +3878,7 @@ function renderLocalSpaceSource(rows,total,status,recordTotal){
     S.sales.spaceByKey[key]=row;S.sales.localSpaceQuoteItems.set(key,row);
   });
   if(summary){
-    const rawCount=Number(recordTotal)||0;
-    summary.textContent=status+(Number.isFinite(Number(total))?' · '+Number(total)+' 个现舱':'')
-      +(rawCount>Number(total)?'（合并 '+rawCount+' 条播报）':'');
+    summary.textContent=status+(Number.isFinite(Number(total))?' · '+Number(total)+'条':'');
     summary.classList.toggle('is-complete',String(status||'').startsWith('已完成'));
   }
   if(!S.sales.spaceRows.length){
@@ -3834,22 +3961,85 @@ function companyBusinessUpdateEpoch(item) {
   const epoch=Number.isFinite(numeric)&&numeric>0?(numeric<1000000000000?numeric*1000:numeric):Date.parse(String(raw));
   return Number.isFinite(epoch)?epoch:null;
 }
-function companyBusinessUpdateHtml(item) {
+function companyBusinessUpdateHtml(item,singleLine=false) {
   const epoch=companyBusinessUpdateEpoch(item);
   if(epoch==null) return '—';
   const parts=Object.fromEntries(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(epoch)).map(part=>[part.type,part.value]));
-  return '<span class="sales-validity"><span>'+esc(parts.month+'-'+parts.day)+'</span><span>'+esc(parts.hour+':'+parts.minute)+'</span></span>';
+  if(singleLine)return '<span class="company-update-inline">'+esc(parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute)+'</span>';
+  return '<span class="company-update-stamp"><span>'+esc(parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute)+'</span><span>更新</span></span>';
 }
-function companyScheduleHtml(item) {
+function companyScheduleWeek(item){
+  const direct=item?.schedule_week??item?.scheduleWeek;
+  if(typeof direct==='string'&&direct.trim())return direct.trim();
+  if(Array.isArray(direct)&&direct.length)return direct.map(value=>typeof value==='string'?value:'').filter(Boolean).join(' / ');
+  const notes=Array.isArray(item?.comments_list)?item.comments_list.filter(note=>note&&(item.product_id==null||note.productId==null||String(note.productId)===String(item.product_id))):[];
+  const weekdays=['','周一','周二','周三','周四','周五','周六','周日'];
+  const values=[];
+  notes.forEach(note=>{
+    const schedule=note.commentsSchedule;
+    if(typeof schedule==='string'&&schedule.trim())values.push(schedule.trim());
+    if(!Array.isArray(schedule))return;
+    schedule.forEach(value=>{
+      if(typeof value==='string'&&value.trim())values.push(value.trim());
+      else if(Number.isInteger(Number(value?.schedule))&&weekdays[Number(value.schedule)])values.push(weekdays[Number(value.schedule)]);
+    });
+  });
+  return [...new Set(values)].join(' / ');
+}
+function companyScheduleHtml(item,compact=false) {
   const days=Number(item?.trans_day);
-  const week=String(item?.schedule_week||'').trim();
+  const week=companyScheduleWeek(item);
   const via=String(item?.via_way_name||'').trim();
   const count=Number(item?.schedule_count);
-  const fastest=Number.isFinite(days)&&days>0?'最快'+days+'天':'';
-  const summary=[fastest,week].filter(Boolean).join('/');
-  const detail=[via,Number.isFinite(count)&&count>0?'共'+count+'个船期':''].filter(Boolean).join(' · ');
-  const title=[summary,detail].filter(Boolean).join(' · ');
-  return '<div class="company-schedule-cell"'+(title?' title="'+esc(title)+'"':'')+'>'+(summary?'<strong>'+esc(summary)+'</strong>':'')+(detail?'<small>'+esc(detail)+'</small>':'')+(summary||detail?'':'—')+'</div>';
+  const transit=Number.isFinite(days)&&days>0?days+' 天':'';
+  const countText=Number.isFinite(count)&&count>0?'共'+count+'个船期':'';
+  const lines=compact
+    ? [[transit,week,via].filter(Boolean).join('/'),countText].filter(Boolean)
+    : [[transit,week].filter(Boolean).join('/'),via,countText].filter(Boolean);
+  const title=lines.join(' · ');
+  return '<div class="company-schedule-cell"'+(title?' title="'+esc(title)+'"':'')+'>'+
+    (lines.length?lines.map((line,index)=>'<span class="company-schedule-line'+(index===0?' is-primary':'')+'">'+esc(line)+'</span>').join(''):'—')+'</div>';
+}
+function companyEtdScalar(value){
+  if(value==null||typeof value==='object')return '';
+  const text=String(value).trim();
+  return text&&!['null','undefined'].includes(text.toLowerCase())?text:'';
+}
+function companyEtdDay(value,suffix){
+  const text=companyEtdScalar(value);
+  if(!text)return '';
+  if(text.includes(suffix))return text;
+  const numeric=Number(text);
+  if(Number.isInteger(numeric)&&numeric>=1&&numeric<=31)return numeric+suffix;
+  const isEpoch=Number.isFinite(numeric)&&numeric>=1000000000;
+  const date=new Date(isEpoch?(numeric<1000000000000?numeric*1000:numeric):text);
+  if(Number.isFinite(date.getTime())&&(isEpoch||/\d{4}|\d{1,2}[./-]\d{1,2}/.test(text))){
+    const day=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',day:'numeric'}).format(date).replace(/[日号]/g,'');
+    return day+suffix;
+  }
+  return text;
+}
+function companyEtdEntryText(entry){
+  const scalar=companyEtdScalar(entry);
+  if(scalar)return scalar;
+  if(!entry||typeof entry!=='object')return '';
+  for(const key of ['displayText','display_text','showText','show_text','etdName','etd_name','text','label']){
+    const value=companyEtdScalar(entry[key]);
+    if(value)return value;
+  }
+  const take=(keys)=>keys.map(key=>companyEtdScalar(entry[key])).find(Boolean)||'';
+  const cut=take(['cutoffDate','cutoff_date','cutoffTime','cutoff_time','cutOffDate','cut_off_date','cutDate','cut_date','cutDay','cut_day','cut','closeDate','close_date','closeTime','close_time','deadline','deadlineDate']);
+  const open=take(['openDate','open_date','openTime','open_time','openDay','open_day','sailingDate','sailing_date','sailingTime','sailing_time','shipDate','ship_date','shipTime','ship_time','etdDate','etd_date','etd','startDate','start_date','startTime','start_time','open']);
+  const note=take(['remark','remarks','remarkText','remark_text','note','notes','noteText','note_text','comment','comments','terminalName','terminal_name','terminal','portName','port_name','port','description','desc']);
+  const parts=[];
+  if(cut)parts.push(companyEtdDay(cut,'截'));
+  if(open)parts.push(companyEtdDay(open,'开'));
+  const schedule=parts.join(' ');
+  return schedule+(note?'('+note+')':'');
+}
+function companyEtdText(item){
+  const entries=Array.isArray(item?.etd_list)?item.etd_list:(Array.isArray(item?.etdList)?item.etdList:[]);
+  return [...new Set(entries.map(companyEtdEntryText).filter(Boolean))].join(' / ');
 }
 function companyOperator(item) {
   const user=item?.wonUser||item?.won_user||{};
@@ -3899,9 +4089,20 @@ function companyRateDetails(item) {
     const after=internalFields.slice(3).filter(([key])=>hasText(note[key])).map(([key,label])=>'<div class="company-detail-note"><strong>'+label+'：</strong>'+text(note[key])+'</div>').join('');
     return before+(free?'<div class="company-detail-note"><strong>Free Time相关：</strong><div class="company-detail-copy">'+free+'</div></div>':'')+after;
   }).join('');
-  return '<div class="company-detail"><div class="company-detail-header"><div class="company-detail-meta"><strong>有效期：</strong><span>'+esc(validity)+'</span></div><div class="company-detail-meta"><strong>班期：</strong><span>'+esc(schedule)+'</span></div><div class="company-detail-meta"><strong>运输方式：</strong><span>'+esc(normalizeTransportMode(item.via_way_name||item.viaWayName||'')||'—')+'</span></div><div class="company-detail-meta"><strong>业务航线：</strong><span>'+esc(item.route||item.route_name||'—')+'</span></div><div class="company-detail-meta"><strong>更新时间：</strong>'+companyBusinessUpdateHtml(item)+'</div><div class="company-detail-meta"><strong>航管：</strong>'+companyOperatorHtml(item)+'</div><button type="button" class="company-detail-close" onclick="closeCompanyDetail(this)">收起</button></div>'
-    +'<div class="company-detail-body"><section class="company-detail-section"><h4>对外通知</h4>'+(publicNotes||'<div class="company-detail-empty">暂无对外通知</div>')+'</section>'
-    +'<section class="company-detail-section"><h4>内部备注</h4>'+(internalNotes||'<div class="company-detail-empty">暂无内部备注</div>')+'</section></div></div>';
+  const carrier=item.carrier_info||{};
+  const carrierCode=carrier.carrier_code||carrier.carrierCode||carrier.name||'—';
+  const operator=companyOperator(item);
+  const updateEpoch=companyBusinessUpdateEpoch(item);
+  const updateText=updateEpoch==null?'—':new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(updateEpoch)).replace(/\//g,'-');
+  const termsBlock=salesTransferTermsCard('company',{valid_from:companyIsoDate(item.valid_from),valid_to:companyIsoDate(item.valid_to),schedule_text:schedule,transit_days:item.trans_day,transport_mode:normalizeTransportMode(item.via_way_name||item.viaWayName||''),route:item.route||item.route_name||'',business_update_time:updateText},[]);
+  const productId=item.product_id??item.productId??item.schedule_id??item.scheduleId??item.id??'';
+  const idHtml=idChip(String(productId||'—'),String(productId||'—').slice(0,12)+'…');
+  const infoButton=salesSystemInfoButton([['来源系统','公司内询接口'],['产品 ID',productId],['更新人',operator.name||'接口未返回'],['更新时间',updateText]],idHtml);
+  return '<div class="sales-detail sales-local-rate-detail company-inquiry-detail system-info-enabled"><div class="company-detail-header"><div class="company-detail-meta"><strong>详情</strong></div><div class="company-detail-origin"><span><strong>承运人：</strong>'+esc(carrierCode)+'</span><span><strong>更新时间：</strong>'+companyBusinessUpdateHtml(item,true)+'</span><span><strong>航管：</strong>'+companyOperatorHtml(item)+'</span></div><div class="sales-detail-header-actions">'+infoButton+'<button type="button" class="company-detail-close" onclick="closeCompanyDetail(this)">收起</button></div></div>'
+    +'<div class="company-detail-body">'+termsBlock
+    +'<section class="company-detail-section"><h4>对外通知</h4>'+(publicNotes||'<div class="company-detail-empty">暂无对外通知</div>')+'</section>'
+    +'<section class="company-detail-section"><h4>内部备注</h4>'+(internalNotes||'<div class="company-detail-empty">暂无内部备注</div>')+'</section>'
+    +'</div></div>';
 }
 function normalizeTransportMode(value) {
   const text=String(value||'').trim();
@@ -3973,11 +4174,23 @@ function companySortValue(row,field){
   if(field==='operator') return companyOperator(item).name;
   if(field==='created_at') return row&&row.created_at==null?null:(Number(row.created_at)||null);
   if(field==='etd'){
-    const xs=Array.isArray(item.etd_list)?item.etd_list:(Array.isArray(item.etdList)?item.etdList:[]);
-    return xs.length?String(xs[0]):'';
+    return companyEtdText(item);
   }
   const prices=companyPriceMap(item), key=Object.keys(COMPANY_PRICE_SORT_FIELDS).find(unit=>COMPANY_PRICE_SORT_FIELDS[unit]===field)||'';
   const raw=key?prices[key]||'':''; if(!raw) return null; const n=Number(String(raw).replace(/[^0-9.-]/g,'')); return Number.isFinite(n)?n:null;
+}
+function companyDisplayRowsFor(rows){
+  // 公司接口的“代表行”没有独立价格：同一航线有带价船期时不再铺空行，整条航线无价时只留一条占位。
+  const pricedLines=new Set(), seenBlank=new Set(), out=[];
+  rows.forEach(row=>{const it=row.item||{};if(!it._company_price_unavailable)pricedLines.add((it.carrier_info?.carrier_code||'')+'|'+(it.line_code||''));});
+  rows.forEach(row=>{
+    const it=row.item||{};
+    if(!it._company_price_unavailable){out.push(row);return;}
+    const line=(it.carrier_info?.carrier_code||'')+'|'+(it.line_code||'');
+    if(pricedLines.has(line)||seenBlank.has(line))return;
+    seenBlank.add(line); out.push(row);
+  });
+  return out;
 }
 function companySortedRows(rows){
   const sort=S.sales.companySort||COMPANY_DEFAULT_SORT;
@@ -3999,6 +4212,11 @@ function companySortHeader(field,label,placeholder=false,className=''){
   const selected=S.sales.companySort, sort=selected||COMPANY_DEFAULT_SORT, active=sort.field===field, dir=active?sort.direction:'', next=!selected||!active?'升序':dir==='asc'?'降序':'恢复默认排序';
   const tip=field==='validity'?'按生效日期排序':field==='business_update_date'?'按公司报价更新时间排序':field==='operator'?'按航管姓名排序':field.startsWith('price_')?'按价格排序':'按字段排序';
   return '<th'+(className?' class="'+className+'"':'')+' data-company-sort="'+field+'" aria-sort="'+(active?(dir==='asc'?'ascending':'descending'):'none')+'"'+(placeholder?' style="visibility:hidden"':'')+'><button type="button" class="sales-sort-button'+(active?' active':'')+'" onclick="companyToggleSort(\''+field+'\')" title="'+tip+' · 点击'+next+'">'+esc(label||COMPANY_SORT_LABELS[field])+'<span class="sales-sort-arrow" aria-hidden="true">'+(dir==='asc'?'↑':dir==='desc'?'↓':'↕')+'</span></button></th>';
+}
+function companyCardSortHeader(field,label,className=''){
+  const selected=S.sales.companySort, sort=selected||COMPANY_DEFAULT_SORT, active=sort.field===field, dir=active?sort.direction:'', next=!selected||!active?'升序':dir==='asc'?'降序':'恢复默认排序';
+  const tip=field==='validity'?'按生效日期排序':field==='operator'?'按航管姓名排序':field.startsWith('price_')?'按价格排序':'按字段排序';
+  return '<div class="cq-h '+className+' company-card-sort-head" data-company-sort="'+field+'" aria-sort="'+(active?(dir==='asc'?'ascending':'descending'):'none')+'"><button type="button" class="sales-sort-button company-card-sort-button'+(active?' active':'')+'" onclick="companyToggleSort(\''+field+'\')" title="'+esc(tip)+' · 点击'+esc(next)+'">'+esc(label)+'<span class="sales-sort-arrow" aria-hidden="true">'+(dir==='asc'?'▲':dir==='desc'?'▼':'↕')+'</span></button></div>';
 }
 let companySortFrame=0;
 function companySortHeaderState(field){
@@ -4055,6 +4273,14 @@ function companyToggleSort(field){
   S.sales.companySort=!old
     ? (field===COMPANY_DEFAULT_SORT.field?{field,direction:'desc'}:{field,direction:'asc'})
     : old.field!==field?{field,direction:'asc'}:old.direction==='asc'?{field,direction:'desc'}:null;
+  const cardList=document.querySelector('#company-rate-company .cq-list');
+  if(cardList){
+    const proxy=document.createElement('div');
+    proxy.innerHTML=companyRateCardsView(companyRateRows);
+    const next=proxy.firstElementChild;
+    if(next)cardList.replaceWith(next);
+    return;
+  }
   const table=document.querySelector('#company-rate-company .sales-rate-table');
   if(!table) return;
   companySyncSortHeaders(table);
@@ -4081,8 +4307,11 @@ function companyRateGrid(rows) {
   if(['etd','pol','pod'].includes(S.sales.companySort?.field)) S.sales.companySort=null;
   const displayRows=companySortedRows(companyRateRows);
   if(!displayRows.length) return '<div class="company-rate-status">没有包含所选柜型的报价</div>';
-  companyDisplayRows=displayRows;
-  companyDetailItems=displayRows.map(row=>row.item);
+  // 公司接口会给“代表行”占位：同一航线若已有带价船期，就不再铺 20+ 条空行；
+  // 整条航线都没有价格时，只保留一条占位提醒。原始数据仍在，只是默认不展示。
+  const visibleRows=companyDisplayRowsFor(displayRows);
+  companyDisplayRows=visibleRows;
+  companyDetailItems=visibleRows.map(row=>row.item);
   S.sales.companyQuoteItems.clear();
   const duplicateRows=new Map();
   const priceUnits=visiblePriceUnits.slice();
@@ -4098,7 +4327,7 @@ function companyRateGrid(rows) {
   ];
   const groupedByCarrier=(S.sales.companySort||COMPANY_DEFAULT_SORT).field==='carrier';
   let previousCarrier=null;
-  const body=displayRows.map((row,index)=>{
+  const body=visibleRows.map((row,index)=>{
     const item=row.item,carrier=item.carrier_info||{},prices=companyPriceMap(item);
     const priceUnavailable=Boolean(item._company_price_unavailable);
     const carrierCode=carrier.carrier_code||carrier.carrierCode||'—';
@@ -4113,7 +4342,7 @@ function companyRateGrid(rows) {
     const selected=S.sales.quoteSelection.has(quoteKey);
     const pick='<td class="quote-pick-cell"><input type="checkbox" class="quote-pick" data-quote-source="company" data-quote-key="'+esc(quoteKey)+'" aria-label="加入运价表：'+esc(quoteItem.pol)+' 至 '+esc(quoteItem.pod)+'"'+(selected?' checked':'')+(priceUnavailable?' disabled':'')+' onclick="quotePickClick(event,this)" onchange="toggleQuoteSelection(this)" title="'+(priceUnavailable?'公司接口未返回该班期产品的独立价格':'加入运价表')+'"></td>';
     const validity=salesValidityHtml({valid_from:companyIsoDate(item.valid_from),valid_to:companyIsoDate(item.valid_to)},true);
-    const priceCells=priceUnits.map(unit=>{const value=companyPriceValue(prices,unit);return '<td data-label="'+unit+'" class="price company-price-cell" style="color:'+(value?'#fa8c16':'var(--ink-muted)')+'"'+(priceUnavailable?' title="公司接口未返回该班期产品的独立价格"':'')+'>'+(value?esc(value):priceUnavailable?'—':'–')+'</td>';}).join('');
+    const priceCells=priceUnits.map(unit=>{const value=companyPriceValue(prices,unit);return '<td data-label="'+unit+'" class="price company-price-cell" style="color:'+(value?'var(--price-red)':'var(--ink-muted)')+'"'+(priceUnavailable?' title="公司接口未返回该班期产品的独立价格"':'')+'>'+(value?esc(value):priceUnavailable?'—':'–')+'</td>';}).join('');
     const stamp=row.created_at?new Date(row.created_at*1000):null;
     const time=stamp?'<span class="sales-validity"><span>'+esc(companyShortDate(row.created_at*1000))+'</span><span>'+esc(stamp.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'}))+'</span></span>':'—';
     const detail='<div data-company-detail="'+index+'"></div>';
@@ -4125,13 +4354,142 @@ function companyRateGrid(rows) {
   const colgroup='<colgroup>'+columnClasses.map(name=>'<col class="'+name+'">').join('')+'</colgroup>';
   return '<table class="data-table sales-rate-table company-rate-table'+(visiblePriceUnits.length===1?' sales-rate-single-ctype':'')+'">'+colgroup+'<thead><tr>'+headers.join('')+'</tr></thead><tbody>'+body+'</tbody></table>';
 }
+function companyQuoteKeyFor(row, duplicateRows) {
+  const item = row.item || {}, carrier = item.carrier_info || {};
+  const carrierCode = carrier.carrier_code || carrier.carrierCode || '—';
+  const identity = JSON.stringify([companyTerminalName(item.from_terminal_info), companyTerminalName(item.to_terminal_info), carrierCode, item.valid_from, item.valid_to, item.etd_list || item.etdList, item.line_code, item.via_way_name, item.product_price]);
+  const duplicate = duplicateRows.get(identity) || 0;
+  duplicateRows.set(identity, duplicate + 1);
+  const key = quoteSelectionKey('company', identity + ':' + duplicate);
+  S.sales.companyQuoteItems.set(key, companyQuoteSelection(row, key));
+  return key;
+}
+function companyPickHtml(row, key) {
+  const item = row.item || {}, unavailable = Boolean(item._company_price_unavailable);
+  const selected = S.sales.quoteSelection.has(key);
+  const quote = S.sales.companyQuoteItems.get(key) || {};
+  return '<input type="checkbox" class="quote-pick" data-quote-source="company" data-quote-key="' + esc(key) + '" aria-label="加入运价表：' + esc(quote.pol || '') + ' 至 ' + esc(quote.pod || '') + '"' + (selected ? ' checked' : '') + (unavailable ? ' disabled' : '') + ' onclick="quotePickClick(event,this)" onchange="toggleQuoteSelection(this)" title="' + (unavailable ? '公司接口未返回该班期产品的独立价格' : '加入运价表') + '">';
+}
+function companyRateCardsView(rows) {
+  companyRateRows = rows.slice();
+  const priceUnits = companyVisiblePriceUnits();
+  if(S.sales.companySort?.field?.startsWith('price_')&&!priceUnits.some(unit=>COMPANY_PRICE_SORT_FIELDS[unit]===S.sales.companySort.field))S.sales.companySort=null;
+  const displayRows = companySortedRows(companyRateRows);
+  if (!displayRows.length) return '<div class="company-rate-status">没有包含所选柜型的报价</div>';
+  const visibleRows = companyDisplayRowsFor(displayRows);
+  companyDisplayRows = visibleRows;
+  companyDetailItems = visibleRows.map(row => row.item);
+  S.sales.companyQuoteItems.clear();
+  const duplicateRows = new Map();
+  const entries = visibleRows.map((row, index) => ({row, index, key: companyQuoteKeyFor(row, duplicateRows)}));
+  const groups = new Map();
+  entries.forEach(entry => {
+    const item = entry.row.item || {}, carrier = item.carrier_info || {};
+    const groupKey = [carrier.carrier_code || '', item.line_code || '', companyTerminalName(item.from_terminal_info), companyTerminalName(item.to_terminal_info)].join('|');
+    if (!groups.has(groupKey)) groups.set(groupKey, []);
+    groups.get(groupKey).push(entry);
+  });
+  const headerCells = [companyCardSortHeader('carrier','承运人','cq-h-carrier'),'<div class="cq-h cq-h-route">起运/目的</div>','<div class="cq-h cq-h-schedule">船期</div>',companyCardSortHeader('validity','有效期','cq-h-validity')]
+    .concat(priceUnits.map(unit => companyCardSortHeader(COMPANY_PRICE_SORT_FIELDS[unit],unit,'cq-h-price')))
+    .concat([companyCardSortHeader('operator','价格负责人','cq-h-owner'),'<div class="cq-h cq-h-ops">操作</div>']);
+  const header = '<div class="cq-header">' + headerCells.join('') + '</div>';
+  return '<div class="cq-list">' + header + [...groups.values()].map(group => companyCardHtml(group, priceUnits)).join('') + '</div>';
+}
+function companyCardLowestPrice(entry, priceUnits){
+  const prices=companyPriceMap(entry.row.item||{});
+  return priceUnits.map(unit=>{
+    const raw=companyPriceValue(prices,unit);
+    const value=Number(String(raw||'').replace(/[^0-9.-]/g,''));
+    return Number.isFinite(value)&&value>0?value:null;
+  }).filter(value=>value!=null).sort((a,b)=>a-b)[0]??null;
+}
+function companyCardPrimary(group,priceUnits){
+  const now=new Date();
+  const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+  const active=group.filter(entry=>{
+    const validTo=companyIsoDate(entry.row.item?.valid_to);
+    return !validTo||validTo>=today;
+  });
+  const candidates=active.length?active:group;
+  return candidates.map((entry,index)=>({entry,index,price:companyCardLowestPrice(entry,priceUnits)}))
+    .filter(row=>row.price!=null)
+    .sort((a,b)=>a.price-b.price||a.index-b.index)[0]?.entry||candidates[0]||group[0];
+}
+function companyCardHtml(group, priceUnits) {
+  const primary = companyCardPrimary(group, priceUnits), item = primary.row.item || {}, carrier = item.carrier_info || {};
+  const pol = companyTerminalName(item.from_terminal_info), pod = companyTerminalName(item.to_terminal_info);
+  const prices = companyPriceMap(item);
+  const priceCell = unit => { const value = companyPriceValue(prices, unit); return '<div class="cq-td cq-price-col"><span class="cq-price' + (value ? '' : ' is-empty') + '">' + (value ? esc(value) : '-') + '</span></div>'; };
+  const more = '<button type="button" class="sales-disclosure" aria-expanded="false" onclick="toggleCompanyCardSub(this)"><span class="sales-disclosure-arrow" aria-hidden="true">▸</span>更多运价</button>';
+  const subColspan=6+priceUnits.length;
+  const subColgroup='<colgroup><col style="width:8%"><col style="width:10%"><col style="width:12%"><col style="width:10%">'+priceUnits.map(()=>'<col style="width:7%">').join('')+'<col style="width:8%"><col style="width:17%"></colgroup>';
+  const subEntries=group.slice().sort((a,b)=>{
+    const at=companyBusinessUpdateEpoch(a.row.item),bt=companyBusinessUpdateEpoch(b.row.item);
+    if(at==null&&bt==null)return a.index-b.index;
+    if(at==null)return 1;
+    if(bt==null)return -1;
+    return bt-at||a.index-b.index;
+  });
+  const sub = '<div class="cq-sub" hidden><div class="cq-sub-body"><table>'+subColgroup+'<tbody>' + subEntries.map(entry => {
+    const rowItem = entry.row.item || {}, rowPrices = companyPriceMap(rowItem);
+    return '<tr data-company-entry="' + entry.index + '"><td>' + companyPickHtml(entry.row, entry.key) + '</td><td>' + companyBusinessUpdateHtml(rowItem) + '</td><td>' + companyScheduleHtml(rowItem,true) + '</td><td>' + salesValidityHtml({valid_from: companyIsoDate(rowItem.valid_from), valid_to: companyIsoDate(rowItem.valid_to)}, true) + '</td>' + priceUnits.map(u => { const v = companyPriceValue(rowPrices, u); return '<td><span class="cq-price' + (v ? '' : ' is-empty') + '">' + (v ? esc(v) : '-') + '</span></td>'; }).join('') + '<td>' + companyOperatorHtml(rowItem) + '</td><td><button type="button" class="sales-disclosure" data-company-detail="' + entry.index + '" aria-expanded="false" onclick="toggleCompanyCardDetail(this)"><span class="sales-disclosure-arrow" aria-hidden="true">▸</span>详情</button></td></tr>'
+      + '<tr class="cq-sub-detail-row" hidden><td colspan="' + subColspan + '"><div class="cq-detail" data-company-entry="' + entry.index + '"></div></td></tr>';
+  }).join('') + '</tbody></table></div></div>';
+  return '<div class="cq-card"><div class="cq-main"><div class="cq-tds">'
+    + '<div class="cq-td cq-carrier"><b>' + carrierWebsite(carrier.carrier_code || carrier.carrierCode || '—', carrier.carrier_code || carrier.carrierCode || '—') + '</b></div>'
+    + '<div class="cq-td cq-route" title="' + esc(pol + ' → ' + pod) + '"><div class="cq-route-lines"><b>' + esc(pol) + '</b><b>' + esc(pod) + '</b></div></div>'
+    + '<div class="cq-td cq-schedule">' + companyScheduleHtml(item) + '</div>'
+    + '<div class="cq-td cq-validity">' + salesValidityHtml({valid_from: companyIsoDate(item.valid_from), valid_to: companyIsoDate(item.valid_to)}, true) + '</div>'
+    + priceUnits.map(priceCell).join('')
+    + '<div class="cq-td cq-owner">' + companyOperatorHtml(item) + '</div>'
+    + '<div class="cq-ops">' + more + '</div>'
+    + '</div></div>' + sub + '</div>';
+}
+function toggleCompanyCardSub(button) {
+  const card = button.closest('.cq-card'); if (!card) return;
+  const sub = card.querySelector('.cq-sub'); if (!sub) return;
+  const willOpen=sub.hidden;
+  const host=card.closest('#company-rate-company')||document;
+  host.querySelectorAll('.cq-sub').forEach(row=>row.hidden=true);
+  host.querySelectorAll('.cq-sub-detail-row').forEach(row=>row.hidden=true);
+  host.querySelectorAll('.cq-ops .sales-disclosure,[data-company-detail]').forEach(opener=>opener.setAttribute('aria-expanded','false'));
+  if(!willOpen)return;
+  sub.hidden=false;
+  button.setAttribute('aria-expanded','true');
+}
+function toggleCompanyCardDetail(button) {
+  const card = button.closest('.cq-card'); if (!card) return;
+  const source=button.closest('tr[data-company-entry]');
+  const detailRow=source?.nextElementSibling?.matches?.('.cq-sub-detail-row')?source.nextElementSibling:null;
+  const panel = detailRow?.querySelector('.cq-detail'); if (!panel) return;
+  const target = button.dataset.companyDetail;
+  const willOpen=detailRow.hidden;
+  document.querySelectorAll('#company-rate-company .cq-sub-detail-row').forEach(row=>row.hidden=true);
+  document.querySelectorAll('#company-rate-company [data-company-detail]').forEach(opener=>opener.setAttribute('aria-expanded','false'));
+  if(!willOpen)return;
+  trackRateDetailOpen('company-card:'+target,'查看内询单详情');
+  if(!panel.innerHTML)panel.innerHTML=companyRateDetails(companyDetailItems[Number(target)]);
+  detailRow.hidden=false;
+  button.setAttribute('aria-expanded','true');
+}
 function toggleCompanyDetail(button) {
   const row=button.closest('tr').nextElementSibling;
   const host=row.querySelector('[data-company-detail]');
+  const willOpen=row.hidden;
   if(row.hidden && host && !host.innerHTML) host.innerHTML=companyRateDetails(companyDetailItems[Number(host.dataset.companyDetail)]);
   row.hidden=!row.hidden;button.setAttribute('aria-expanded',String(!row.hidden));
+  if(willOpen)trackRateDetailOpen('company-grid:'+(host?.dataset.companyDetail||''),'查看内询单详情');
 }
 function closeCompanyDetail(button) {
+  const card=button.closest('.cq-card');
+  if(card){
+    const detailRow=button.closest('.cq-sub-detail-row');
+    const opener=detailRow?.previousElementSibling?.querySelector('[data-company-detail]')||null;
+    if(detailRow)detailRow.hidden=true;
+    card.querySelectorAll('[data-company-detail]').forEach(button=>button.setAttribute('aria-expanded','false'));
+    if(opener){opener.setAttribute('aria-expanded','false');opener.focus();}
+    return;
+  }
   const opener=button.closest('tr').previousElementSibling?.querySelector('.sales-disclosure');
   if(opener) { toggleCompanyDetail(opener); opener.focus(); }
 }
@@ -4144,10 +4502,9 @@ function companyQuoteSelection(row,key){
   const item=row.item||{},prices=companyPriceMap(item),carrier=item.carrier_info||{};
   const selectedCtypes=companyVisiblePriceUnits();
   const visiblePrices=Object.fromEntries(selectedCtypes.map(unit=>[unit,companyPriceValue(prices,unit)]).filter(([,value])=>value));
-  const etdList=Array.isArray(item.etd_list)?item.etd_list:(Array.isArray(item.etdList)?item.etdList:[]);
   return {quoteKey:key,quoteSource:'company',quote_item_id:item.product_id??item.productId??item.schedule_id??item.scheduleId??item.id??'',pol:companyTerminalName(item.from_terminal_info),pod:companyTerminalName(item.to_terminal_info),
     carrier:carrier.carrier_code||carrier.carrierCode||carrier.name||'—',cab:visiblePrices,selected_ctypes:selectedCtypes,selected_ctype:selectedCtypes.length===1?selectedCtypes[0]:'',quotePriceLines:Object.entries(visiblePrices).map(([unit,value])=>value+' / '+unit),
-    etd:etdList[0]||'',route:item.route||item.route_name||'',service_name:item.line_code||'',transport_mode:normalizeTransportMode(item.via_way_name||item.viaWayName||''),free_days:item.free_days||item.freeDays||'',transit_days:item.trans_day||item.transDay||'',
+    etd:companyEtdText(item),route:item.route||item.route_name||'',service_name:item.line_code||'',transport_mode:normalizeTransportMode(item.via_way_name||item.viaWayName||''),free_days:item.free_days||item.freeDays||'',transit_days:item.trans_day||item.transDay||'',
     remark:item.remark||'',valid_from:companyIsoDate(item.valid_from),valid_to:companyIsoDate(item.valid_to),fresh:row.fresh===true};
 }
 let realtimeDetailItems=[];
@@ -4313,13 +4670,17 @@ function renderCompanyTask(kind,task) {
     const carriers=row.item._realtime_missing_carriers.map(id=>mappings.find(m=>String(m.id)===String(id)&&m.kind==='船司')?.input||'船司');
     return ports.join(' → ')+'：'+carriers.join('、')+' 尚未返回，结果不完整';
   });
-  const count=kind==='realtime'?rows.reduce((total,row)=>total+(Array.isArray(row.item.result)?row.item.result.length:0),0):visibleRows.length;
+  const shownCompanyRows=kind==='company'?companyDisplayRowsFor(visibleRows):visibleRows;
+  const count=kind==='realtime'?rows.reduce((total,row)=>total+(Array.isArray(row.item.result)?row.item.result.length:0),0):shownCompanyRows.length;
   const summary=status+' · '+count+' 条'+(task.updated_at?' · '+new Date(task.updated_at*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'');
   salesStageSet(kind, loading ? status : (terminal ? status + ' ' + count + ' 条' : status));
+  const renderSig=[task.status,count,task.updated_at||'',errors.length,missing].join('|');
+  if(host.dataset.renderSig===renderSig){syncCompanySourceControls();return;}
+  host.dataset.renderSig=renderSig;
   const collapsed=salesSourceIsCollapsed(kind);
   host.className='company-rate-source sales-source-section'+(collapsed?' collapsed':'');
   host.innerHTML=salesSourceHeader(kind,label,summary,task.status)+'<div class="sales-source-body" id="company-rate-'+kind+'-body"'+(collapsed?' hidden':'')+'>'
-    +(kind==='company'&&rows.length&&!visibleRows.length?'<div class="company-rate-status">没有包含所选柜型的报价</div>':visibleRows.length?(kind==='company'?companyRateGrid(visibleRows):realtimeRateList(visibleRows,task.query?.container_id)):'<div class="company-rate-status'+(loading?' is-loading':'')+'">'+esc(task.error||(terminal?'没有可显示的价格':'正在从公司系统获取结果'))+'</div>')
+    +(kind==='company'&&rows.length&&!shownCompanyRows.length?'<div class="company-rate-status">没有包含所选柜型的报价</div>':shownCompanyRows.length?(kind==='company'?companyRateCardsView(visibleRows):realtimeRateList(visibleRows,task.query?.container_id)):'<div class="company-rate-status'+(loading?' is-loading':'')+'">'+esc(task.error||(terminal?'没有可显示的价格':'正在从公司系统获取结果'))+'</div>')
     +(missing?'<div class="company-rate-status">另有 '+missing+' 个班期产品尚未取得价格，当前结果不完整。</div>':'')
     +(unfinished.length?'<div class="company-rate-status">'+unfinished.map(esc).join('<br>')+'</div>':'')
     +(errors.length?'<div class="company-rate-status">'+errors.map(result=>'<div>'+esc(result.error)+'</div>').join('')+'</div>':'')
@@ -4580,7 +4941,7 @@ async function switchRole(r) {
   });
   if (r === 'ops') switchOpsTab(S.opsTab);
   else if (r === 'config') { loadBatchImportModule().then(()=>switchCfgTab(S.cfgTab)).catch(e=>{console.warn('[batch-import] 模块加载失败',e);switchCfgTab(S.cfgTab);}); }
-  else if (r === 'account') switchAccountTab(isAdminRole()?'system':S.accountTab);
+  else if (r === 'account') switchAccountTab('profile');
   else if (r === 'monitor') { loadMonitorModule().then(loadMonitorCenter).catch(e=>toast(e.message||'运行中心加载失败','error')); trackPageView('运行监控', {force:true}); }
   else if (r === 'sales') trackPageView(presencePageLabel(), {force:true});
   refreshQueueDots();
@@ -4831,68 +5192,14 @@ function notifyMissingRate(button) {
   flushInteractionEvents();
   toast('已记录这次缺价报告，管理员会快马加鞭向您反馈结果','warning');
 }
-function lastSalesQueryKey() { return 'navigator.lastSalesQuery.v1.' + (S.auth?.user_id || 'anon'); }
-function saveLastSalesQuery() {
-  try {
-    const state = {
-      at: Date.now(),
-      pol: (S.sales.polTags||[]).slice(0,SALES_PORT_FILTER_MAX),
-      pod: (S.sales.podTags||[]).slice(0,SALES_PORT_FILTER_MAX),
-      carrier: S.sales.carrier || '',
-      route: (S.sales.routeTags||[]).slice(),
-      sender: (S.sales.senderTags||[]).slice(),
-      ctype: $('sf-ctype')?.value || '',
-      group: $('sf-group')?.value || '',
-      valid: $('sf-valid')?.value || '',
-      etd_since: $('sf-etd-since')?.value || '',
-      time_from: $('sf-time-from')?.value || '',
-      time_to: $('sf-time-to')?.value || '',
-      global_query: Boolean($('sf-global-query')?.checked),
-      include_expired: Boolean($('sf-include-expired')?.checked)
-    };
-    localStorage.setItem(lastSalesQueryKey(), JSON.stringify(state));
-  } catch (error) { /* 私有模式或配额不足时不影响查询 */ }
-}
-function restoreLastSalesQuery() {
-  let state = null;
-  try { state = JSON.parse(localStorage.getItem(lastSalesQueryKey()) || 'null'); } catch (error) { return false; }
-  if (!state || !state.at || Date.now() - Number(state.at) > 30 * 86400000) return false;
-  S.sales.polTags = Array.isArray(state.pol) ? state.pol.slice(0,SALES_PORT_FILTER_MAX) : [];
-  S.sales.podTags = Array.isArray(state.pod) ? state.pod.slice(0,SALES_PORT_FILTER_MAX) : [];
-  S.sales.carrier = String(state.carrier || '');
-  S.sales.routeTags = Array.isArray(state.route) ? state.route.slice() : [];
-  S.sales.senderTags = Array.isArray(state.sender) ? state.sender.slice() : [];
-  S.sales.sender = S.sales.senderTags.join(',');
-  for (const [id, value] of [['sf-ctype',state.ctype],['sf-group',state.group],['sf-valid',state.valid],['sf-etd-since',state.etd_since],['sf-time-from',state.time_from],['sf-time-to',state.time_to]]) {
-    if ($(id)) $(id).value = value || '';
-  }
-  const globalBox = $('sf-global-query'); if (globalBox) globalBox.checked = Boolean(state.global_query);
-  const expiredBox = $('sf-include-expired'); if (expiredBox) expiredBox.checked = Boolean(state.include_expired);
-  ['pol','pod','carrier','route','sender'].forEach(renderTags);
-  S.sales.queried = hasSalesFilter();
-  if (!S.sales.queried) return false;
-  S.sales.page = 1;
-  S.sales.queryId = newSalesQueryId();
-  return true;
-}
 function renderSalesStage() {
   const bar = $('sales-stage-bar');
   if (!bar) return;
   // Source progress stays in the background; each source section carries its
   // own count, so the bar only keeps the "restored last query" affordance.
   let html = '';
-  if (S.sales.restoredLastQuery) html += '<button type="button" class="sales-stage-default" onclick="useDefaultSalesQuery()">使用默认</button>';
   bar.innerHTML = html;
   bar.hidden = !html;
-}
-function useDefaultSalesQuery() {
-  try { localStorage.removeItem(lastSalesQueryKey()); } catch (error) { /* 私有模式忽略 */ }
-  S.sales.restoredLastQuery = false;
-  resetPersonalQuery();
-  S.useDefaults = true;
-  renderPersonalScope();
-  salesStageReset();
-  scheduleSalesPreviewLoad();
 }
 function salesStageSet(key, text) {
   S.sales.stage = S.sales.stage || {local:'', company:'', realtime:''};
@@ -4912,7 +5219,6 @@ function performSalesSearch(intentional) {
   salesStageReset();
   salesStageSet('local','查询中');
   S.sales.restoredLastQuery = false;
-  if (intentional) saveLastSalesQuery();
   renderSourceGroupScope();
   renderPersonalScope();
   salesLoad({intentional});
@@ -4941,7 +5247,7 @@ function clearSalesSearch() {
   cancelScheduledSalesSearch();
   salesStageReset();
   S.sales.restoredLastQuery = false;
-  try { localStorage.removeItem(lastSalesQueryKey()); } catch (error) { /* 私有模式忽略 */ }
+  try { localStorage.removeItem('navigator.lastSalesQuery.v1.' + (S.auth?.user_id || 'anon')); } catch (error) { /* 私有模式忽略 */ }
   const groupScope=S.sales.groupScope?new Map(S.sales.groupScope):null;
   const groupJumpName=S.sales.groupJumpName;
   const groupInput=String($('sf-group')?.value||'').trim();
@@ -5044,7 +5350,7 @@ function salesTableActionsHTML(tab) {
 
 const SALES_CACHE_MAX_ENTRIES = 8;
 const SALES_CACHE_STORAGE_PREFIX = 'freightboard.salesCache.v1.';
-const SALES_CACHE_TTL_MS = 10 * 60 * 1000;
+const SALES_CACHE_TTL_MS = 3 * 60 * 1000;
 function salesCacheStorageKey(userId,tab,key){return SALES_CACHE_STORAGE_PREFIX+String(userId||'')+'|'+tab+'|'+key;}
 function salesCacheKey(userId,tab,params){
   const stable=new URLSearchParams(params);
@@ -5757,6 +6063,29 @@ function dgCornerHtml(record){
 }
 function isHazCategory(value){ return /HAZ|危险品|DG/i.test(String(value||'')); }
 const SALES_DG_MOCK_ROW={content_key:'dev-dg-mock-1',__dg_mock:true,message_time:'2026-11-25 18:30:00',route:'红海',pod:'Jeddah',carrier:'CMA',container_type:'40HQ/HC',freight_usd:17500,currency:'USD',valid_from:'2026-11-22',valid_to:'2026-11-30',source_group:'开发预览 · 危险品角标',status:'当前生效',expired:false,remark:'HAZ RATE（危险品）演示行：红海吉达 40HQ'};
+const SALES_TRASH_ICON='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/></svg>';
+function salesSystemInfoButton(fields,idHtml=''){
+  const rows=(fields||[]).map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value==null||value===''?'—':String(value))+'</dd></div>').join('');
+  return '<span class="detail-system-wrap"><button type="button" class="detail-system-trigger" aria-label="系统信息" title="系统信息" aria-expanded="false">!</button><span class="detail-system-popover" role="tooltip"><strong>系统信息</strong><dl class="detail-system-fields">'+rows+'</dl><div class="detail-system-id"><b>条目 ID</b><span>'+(idHtml||'—')+'</span></div></span></span>';
+}
+function toggleDetailSystemInfo(button){
+  const wrap=button.closest('.detail-system-wrap');if(!wrap)return;
+  const open=!wrap.classList.contains('open');
+  document.querySelectorAll('.detail-system-wrap.open').forEach(other=>{if(other!==wrap){other.classList.remove('open');other.querySelector('.detail-system-trigger')?.setAttribute('aria-expanded','false');}});
+  wrap.classList.toggle('open',open);
+  button.setAttribute('aria-expanded',String(open));
+}
+function publishedItemLabel(record){
+  const destination=record?.pod||record?.route||record?.service_name||'';
+  return [record?.carrier,record?.pol&&destination?record.pol+'→'+destination:'',record?.container_type,record?.space_type]
+    .filter(Boolean).join(' ');
+}
+function salesItemDeleteButton(kind,record,hidden=false){
+  const entryId=String(record?.entry_id||''),contentKey=String(record?.content_key||'');
+  if(!S.sales.feedbackEnabled||!entryId||!contentKey)return '';
+  const label=publishedItemLabel(record);
+  return '<button type="button" class="sales-disclosure sales-item-delete-button" aria-label="删除该条目" title="删除该条目" data-activity-self="1"'+(hidden?' hidden':'')+' onclick="deletePublishedItem(this,'+jsArg(kind)+','+jsArg(entryId)+','+jsArg(contentKey)+','+jsArg(label)+')">'+SALES_TRASH_ICON+'</button>';
+}
 function salesRowsWithDgMock(rows){
   try{
     if(new URLSearchParams(location.search).has('dg_mock')) sessionStorage.setItem('dg_mock','1');
@@ -5769,31 +6098,29 @@ function salesTransferTermsCard(kind,r,rows){
     const content=field?feedbackFieldHtml(value,field,rows):esc(value==null||value===''?'—':value);
     return '<div'+(field?' data-feedback-field="'+field+'"':'')+'><dt>'+label+'</dt><dd>'+content+'</dd></div>';
   };
-  const terms=kind==='rates'
-    ? [item('有效期起',r.valid_from||'—','valid_from'),item('有效期止',r.valid_to||'—','valid_to'),item('FT',quoteDays(r.free_days),'free_days'),item('ETD',fmtEtd(r.etd)||'—','etd'),item('TT',quoteDays(r.transit_days),'transit_days'),item('运输方式',r.transport_mode||'—','transport_mode'),item('业务航线',r.route||'—','route')]
-    : [item('有效期起',r.valid_from||'—','valid_from'),item('有效期止',r.valid_to||'—','valid_to'),item('ETD',fmtEtd(r.etd)||'—','etd'),item('ETA',fmtEtd(r.eta)||'—'),item('ROUTE',r.transportMode||'—','transport_mode'),item('TT',quoteDays(r.transit_days),'transit_days')];
+  const terms=kind==='company'
+    ? [item('有效期起',r.valid_from||'—'),item('有效期止',r.valid_to||'—'),item('班期',r.schedule_text||'—'),item('T/T航程',quoteDays(r.transit_days)),item('运输方式',r.transport_mode||'—'),item('业务航线',r.route||'—'),item('更新时间',r.business_update_time||'—')]
+    : kind==='rates'
+      ? [item('有效期起',r.valid_from||'—','valid_from'),item('有效期止',r.valid_to||'—','valid_to'),item('FT',quoteDays(r.free_days),'free_days'),item('ETD',fmtEtd(r.etd)||'—','etd'),item('TT',quoteDays(r.transit_days),'transit_days'),item('运输方式',r.transport_mode||'—','transport_mode'),item('业务航线',r.route||'—','route')]
+      : [item('有效期起',r.valid_from||'—','valid_from'),item('有效期止',r.valid_to||'—','valid_to'),item('ETD',fmtEtd(r.etd)||'—','etd'),item('ETA',fmtEtd(r.eta)||'—'),item('ROUTE',r.transportMode||'—','transport_mode'),item('TT',quoteDays(r.transit_days),'transit_days')];
   return '<div class="sales-detail-section sales-detail-terms-card"><dl class="sales-detail-terms">'+terms.join('')+'</dl></div>';
 }
 function salesFlatDetailHtml(r, detailId, columnCount=SALES_FLAT_COLUMN_COUNT) {
   const rows = feedbackRows(r, r.entry_id);
   const remarkText = visibleBusinessRemark(r.remark);
+  const deleteButton = salesItemDeleteButton('space', r, true);
+  const infoButton = salesSystemInfoButton([['来源群',r.source_group],['发送人',r.sender],['入库时间',displayMinuteTime(r.synced_at)],['消息时间',displayMinuteTime(r.message_time)]],r.entry_id ? idChip(String(r.entry_id)) : '—');
   const fieldValue = (field, value) => feedbackFieldHtml(value, field, rows);
   const shown = ['pol','pod','carrier','vessel_voyage','container_type','space_type','route','transport_mode','service_name','destination_terminal','etd','cutoff_raw','box_qty','price_usd','box_desc','remark'];
   const extraFields = feedbackExtraFieldsHtml(r, [['舱位',r.entry_id]], shown);
   return `<tr class="detail-row sales-flat-detail"${detailId ? ` id="${esc(detailId)}"` : ''}><td colspan="${columnCount}">
-    <div class="sales-detail sales-local-rate-detail sales-local-space-detail"><div class="company-detail-header"><div class="company-detail-meta"><strong>详情</strong></div><div class="company-detail-origin"><span><strong>群聊：</strong>'+esc(r.source_group||'')+'</span><span><strong>发送人：</strong>'+esc(r.sender||'')+'</span><span><strong>消息时间：</strong>'+esc(displayMinuteTime(r.message_time)||'')+'</span></div><button type="button" class="company-detail-close" onclick="closeSalesFlatDetail(this)">收起</button></div>
+    <div class="sales-detail sales-local-rate-detail sales-local-space-detail system-info-enabled"><div class="company-detail-header"><div class="company-detail-meta"><strong>详情</strong></div><div class="company-detail-origin"><span><strong>群聊：</strong>'+esc(r.source_group||'')+'</span><span><strong>发送人：</strong>'+esc(r.sender||'')+'</span><span><strong>消息时间：</strong>'+esc(displayMinuteTime(r.message_time)||'')+'</span></div><div class="sales-detail-header-actions">${infoButton}${deleteButton}<button type="button" class="company-detail-close" onclick="closeSalesFlatDetail(this)">收起</button></div></div>
     <div class="company-detail-body"><div class="feedback-editor-host"></div>${extraFields}${salesTransferTermsCard('space',r,rows)}
-    <div class="sales-detail-section detail-grid">
-      <div class="detail-item"><span class="lbl">来源群</span><span class="val">${esc(r.source_group||'—')}</span></div>
-      <div class="detail-item"><span class="lbl">发送人</span><span class="val">${esc(r.sender||'—')}</span></div>
-      <div class="detail-item"><span class="lbl">入库时间</span><span class="val">${esc(displayMinuteTime(r.synced_at)||'—')}</span></div>
-      <div class="detail-item"><span class="lbl">消息时间</span><span class="val">${esc(displayMinuteTime(r.message_time)||'—')}</span></div>
-    </div>
     ${salesSourceFilesBlock(r)}
     ${r.message_text ? '<div class="sales-detail-section detail-raw"><span class="lbl">消息原文</span><pre>'+highlightSalesMatches(r.message_text, r, 'space')+'</pre></div>' : ''}
     ${(r.images&&r.images.length) ? '<div class="sales-detail-section sales-detail-media detail-raw"><span class="lbl">图片（'+r.images.length+'）</span><div class="sales-detail-images">'+imagesBlock(r.images,120)+'</div></div>' : ''}
     ${remarkText ? `<div class="sales-detail-section"><div class="detail-item" data-feedback-field="remark"><span class="lbl">备注</span><div class="sales-detail-note">${fieldValue('remark',r.remark)}</div></div></div>` : ''}
-    <div class="sales-detail-section detail-item"><span class="lbl">条目 ID</span><div class="sales-detail-ids">${r.entry_id ? idChip(String(r.entry_id)) : '—'}</div></div></div></div>
+    </div></div>
   </td></tr>`;
 }
 function closeSalesFlatDetail(button){
@@ -6023,6 +6350,8 @@ async function startFeedbackEditor(button, host, entries, did) {
   closeFeedbackEditor();
   activeFeedbackEditor = {button,host,entries,did,entryId:entries[0][1],item:null,changes:{},originals:new Map()};
   setFeedbackButtonState(button,true);
+  const detailDelete=host.closest('.sales-detail')?.querySelector('.company-detail-header .sales-item-delete-button');
+  if(detailDelete){detailDelete.hidden=false;detailDelete.disabled=false;}
   enqueueInteraction({event_type:'ui_click',component:'item_feedback',component_label:'开始修改订正',action:'start',
     target:String(entries[0][1]),metadata:{quote_item_id:String(entries[0][1]),quote_source:'published'}});
   await renderFeedbackEditor();
@@ -6147,6 +6476,8 @@ function cancelItemFeedback() {
 }
 function closeFeedbackEditor() {
   if (activeFeedbackEditor?.button?.isConnected) setFeedbackButtonState(activeFeedbackEditor.button,false);
+  const detailDelete=activeFeedbackEditor?.host?.closest('.sales-detail')?.querySelector('.company-detail-header .sales-item-delete-button');
+  if(detailDelete)detailDelete.hidden=true;
   activeFeedbackEditor?.host?.querySelector('dialog[open]')?.close();
   if (activeFeedbackEditor) restoreFeedbackTargets(activeFeedbackEditor);
   if (activeFeedbackEditor?.host?.isConnected) activeFeedbackEditor.host.innerHTML='';
@@ -6190,6 +6521,22 @@ async function submitItemFeedback() {
     target:String(draft.entry_id),metadata:{quote_item_id:String(draft.entry_id),quote_source:'published'}});
   toast('修改订正已提交','success');
   await refreshFeedbackView(did);
+}
+async function deletePublishedItem(button,kind,entryId,contentKey,label) {
+  const message='确认删除这条条目？\n\n'+(label||entryId)+'\n\n将同时删除该报价下的全部柜型/舱位记录，销售端会立刻不再显示；此操作不可恢复。';
+  if (!await confirmQuoteDelete(message)) return;
+  closeFeedbackEditor();
+  if (button) button.disabled=true;
+  const result=await postJSON('/api/sales/items/delete',{kind,entry_id:entryId,content_key:contentKey});
+  if (!result.ok) {
+    if (button?.isConnected) button.disabled=false;
+    toast(result.error||'删除失败','error');
+    return;
+  }
+  enqueueInteraction({event_type:'ui_click',component:'published_item_delete',component_label:'删除条目',action:'delete',
+    target:String(entryId),metadata:{quote_item_id:String(entryId),quote_source:'published'}});
+  toast('已删除 '+(Number(result.deleted||0)||1)+' 条记录','success');
+  await salesLoad({intentional:false,reuseCache:false});
 }
 async function dismissItemFeedback(submissionId,action) {
   const did=document.querySelector('tr.drow[data-open="1"]')?.dataset.did || null;
@@ -6286,7 +6633,7 @@ function foldCabCell(q, col){
   if (feedback && feedback.stale) return '<td data-label="'+esc(col)+'" class="price"'+editAttrs+'>'+(v==null||v===''?'–':esc(money(v)))+' '+feedbackAnchorHtml(feedback, '<span class="feedback-tag">原值已变</span>')+'</td>';
   if (v==null || v==='') return '<td data-label="'+esc(col)+'" class="price" style="color:var(--ink-muted)"'+editAttrs+'>–</td>';
   const n = parseFloat(v);
-  return '<td data-label="'+esc(col)+'" class="price" style="color:#fa8c16"'+editAttrs+'>'+(isNaN(n) ? esc(money(v)) : esc(currencyPriceText(currency,Math.round(n))))+'</td>';
+  return '<td data-label="'+esc(col)+'" class="price" style="color:var(--price-red)"'+editAttrs+'>'+(isNaN(n) ? esc(money(v)) : esc(currencyPriceText(currency,Math.round(n))))+'</td>';
 }
 function addOverflowTitles(){
   // 隐藏的历史行也预先补全提示；不把详情、表单或操作按钮纳入省略逻辑。
@@ -6488,11 +6835,12 @@ function renderSalesRateGroups(groups,COLS){
     return;
   }
   const colspan=5+COLS.length;
-  const detailHeader=quoteSelectAllHeader('运价')+salesRateGroupSortHeader('carrier','船司','',true)+salesRateGroupSortHeader('pol','起运港','',true)+salesRateGroupSortHeader('pod','目的港','',true)+salesRateGroupSortHeader('etd','船期ETD','',true)+salesRateGroupSortHeader('validity','有效期','',true)+COLS.map(type=>salesRateGroupSortHeader('price',type,type,true)).join('')+salesRateGroupSortHeader('message_time','消息时间','',true)+'<th>操作</th>';
-  const detailPriceWidth=(32/Math.max(1,COLS.length)).toFixed(2)+'%';
-  const detailColgroup='<colgroup><col style="width:3%"><col style="width:9%"><col style="width:8%"><col style="width:13%"><col style="width:7%"><col style="width:9%">'+COLS.map(()=>'<col style="width:'+detailPriceWidth+'">').join('')+'<col style="width:7%"><col style="width:12%"></colgroup>';
-  const groupWidth=(64-COLS.length*6).toFixed(2)+'%';
-  const colgroup='<colgroup><col style="width:'+groupWidth+'"><col style="width:8%"><col style="width:9%">'+COLS.map(()=>'<col style="width:6%">').join('')+'<col style="width:8%"><col style="width:11%"></colgroup>';
+  const detailHeader=quoteSelectAllHeader('运价')+salesRateGroupSortHeader('carrier','船司','',true)+salesRateGroupSortHeader('pol','起运港','',true)+salesRateGroupSortHeader('pod','目的港','',true)+salesRateGroupSortHeader('etd','船期ETD','',true)+salesRateGroupSortHeader('validity','有效期','',true)+COLS.map(type=>salesRateGroupSortHeader('price',type,type,true)).join('')+salesRateGroupSortHeader('message_time','消息时间','',true)+'<th class="spot-plain-cell">现舱</th><th>操作</th>';
+  const detailPriceWidth=(40/Math.max(1,COLS.length)).toFixed(2)+'%';
+  const detailColgroup='<colgroup><col class="sales-pick-col" style="width:2.5%"><col class="sales-carrier-col" style="width:7.5%"><col class="sales-pol-col" style="width:10%"><col class="sales-pod-col" style="width:12%"><col class="sales-etd-col" style="width:6.5%"><col class="sales-validity-col" style="width:6.5%">'+COLS.map(()=>'<col class="sales-price-col" style="width:'+detailPriceWidth+'">').join('')+'<col class="sales-message-col" style="width:6%"><col style="width:3%"><col class="sales-action-col" style="width:6%"></colgroup>';
+  const groupWidth=Math.max(20,36-COLS.length*2);
+  const actionWidth=100-groupWidth-7-7-COLS.length*7-6;
+  const colgroup='<colgroup><col style="width:'+groupWidth+'%"><col style="width:7%"><col style="width:7%">'+COLS.map(()=>'<col style="width:7%">').join('')+'<col style="width:6%"><col style="width:'+actionWidth+'%"></colgroup>';
   let html='<table class="data-table sales-rate-table sales-source-rate-table sales-rate-group-table">'+colgroup+'<thead><tr>'+salesRateGroupSortHeader('group','分组')+salesRateGroupSortHeader('etd','船期ETD')+salesRateGroupSortHeader('validity','有效期')+COLS.map(type=>salesRateGroupSortHeader('price',type,type)).join('')+salesRateGroupSortHeader('message_time','消息时间')+'<th>操作</th></tr></thead><tbody>';
   buckets.forEach(function(bucket){
     const open=S.sales.rateGroupOpen.has(bucket.key);
@@ -6505,7 +6853,7 @@ function renderSalesRateGroups(groups,COLS){
     COLS.forEach(function(type){
       const low=salesRateGroupLowest(bucket.entries,type);
       const lowText=low?currencyPriceText(currencyCode(low.row),Math.round(low.value)):'';
-      html+='<td class="price" style="color:#fa8c16;"'+(low?' title="'+esc(low.row.carrier||'')+' · '+esc(low.row.pol||'')+' → '+esc(low.row.pod||'')+'：'+esc(lowText)+'"':'')+'>'+(low?esc(lowText):'–')+'</td>';
+      html+='<td class="price" style="color:var(--price-red);"'+(low?' title="'+esc(low.row.carrier||'')+' · '+esc(low.row.pol||'')+' → '+esc(low.row.pod||'')+'：'+esc(lowText)+'"':'')+'>'+(low?esc(lowText):'–')+'</td>';
     });
     html+='<td>'+salesTableTimeHtml(bucket.latest.message_time)+'</td><td><button type="button" class="sales-disclosure" aria-expanded="'+String(open)+'" onclick="toggleSalesRateGroup('+jsArg(bucket.key)+')">'+(open?'收起':'展开')+'</button></td></tr>';
     if(open){
@@ -6554,18 +6902,18 @@ function renderSalesFolded(){
     +'#view-sales .qrow td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;}'
      +'#view-sales .sales-source-rate-table{table-layout:fixed!important;width:min(100%,1440px)!important;min-width:0!important;max-width:1440px;margin-left:auto;margin-right:auto;}'
      +'#view-sales .sales-source-rate-table.sales-rate-single-ctype{width:100%!important;min-width:0!important;}'
-     +'#view-sales .sales-source-rate-table col.sales-pick-col{width:2%;}'
-     +'#view-sales .sales-source-rate-table col.sales-carrier-col{width:7%;}'
-     +'#view-sales .sales-source-rate-table col.sales-pol-col{width:6.5%;}'
-     +'#view-sales .sales-source-rate-table col.sales-pod-col{width:12%;}'
-     +'#view-sales .sales-source-rate-table col.sales-etd-col{width:6.5%;}'
-     +'#view-sales .sales-source-rate-table col.sales-validity-col{width:7%;}'
-     +'#view-sales .sales-source-rate-table col.sales-price-col{width:7.5%;}'
-     +'#view-sales .sales-source-rate-table col.sales-message-col{width:5%;}'
-     +'#view-sales .sales-source-rate-table col.sales-action-col{width:12%;}'
-     +'#view-sales .sales-source-rate-table.sales-rate-has-history col.sales-action-col{width:14%;}'
+      +'#view-sales .sales-source-rate-table col.sales-pick-col{width:2%;}'
+      +'#view-sales .sales-source-rate-table col.sales-carrier-col{width:8%;}'
+      +'#view-sales .sales-source-rate-table col.sales-pol-col{width:10%;}'
+      +'#view-sales .sales-source-rate-table col.sales-pod-col{width:10%;}'
+      +'#view-sales .sales-source-rate-table col.sales-etd-col{width:7%;}'
+      +'#view-sales .sales-source-rate-table col.sales-validity-col{width:7%;}'
+      +'#view-sales .sales-source-rate-table col.sales-price-col{width:8%;}'
+      +'#view-sales .sales-source-rate-table col.sales-message-col{width:5.5%;}'
+      +'#view-sales .sales-source-rate-table col.sales-action-col{width:10.5%;}'
+      +'#view-sales .sales-source-rate-table.sales-rate-has-history col.sales-action-col{width:18%;}'
      +'#view-sales .sales-source-rate-table th{padding:8px 4px;font-size:11.5px;line-height:1.3;}'
-     +'#view-sales .sales-source-rate-table .qrow>td{padding:5px 4px;font-size:13px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
+      +'#view-sales .sales-source-rate-table .qrow>td{padding:5px 4px;font-size:12px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
     +'#view-sales .sales-source-rate-table .qrow .sales-port-cell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;}'
     +'#view-sales .sales-source-rate-table .sales-route-line{display:block!important;margin:0!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
     +'#view-sales .sales-source-rate-table .sales-route-line+.sales-route-line{margin-top:0!important;}'
@@ -6575,10 +6923,10 @@ function renderSalesFolded(){
      +'#view-sales .sales-source-rate-table th.sales-rate-price-head,#view-sales .sales-source-rate-table .qrow>td.price{text-align:center;}'
     +'#view-sales .sales-source-rate-table .qrow>td.sales-validity-column,#view-sales .sales-source-rate-table .qrow>td.sales-message-column{text-align:center;}'
     +'#view-sales .sales-source-rate-table th[data-sales-sort="validity"],#view-sales .sales-source-rate-table th.sales-message-head{text-align:center;}'
-     +'#view-sales .sales-source-rate-table .qrow>td.sales-etd-cell,#view-sales .sales-source-rate-table .qrow>td.sales-validity-column{font-size:12.5px;}'
+     +'#view-sales .sales-source-rate-table .qrow>td.sales-etd-cell,#view-sales .sales-source-rate-table .qrow>td.sales-validity-column{font-size:12px;}'
      +'#view-sales .sales-source-rate-table .qrow>td.sales-message-column{font-size:12px;}'
      +'#view-sales .sales-source-rate-table .qrow>td.sales-action-column{white-space:nowrap;overflow:visible;}'
-     +'#view-sales .sales-source-rate-table .sales-rate-actions .sales-disclosure{box-sizing:border-box;height:28px;min-height:28px;font-size:12.5px;}'
+      +'#view-sales .sales-source-rate-table .sales-rate-actions .sales-disclosure{box-sizing:border-box;height:28px;min-height:28px;font-size:12px;}'
     +'#view-sales .qrow td.price,#view-sales .qrow td:nth-child(4){white-space:nowrap;overflow-wrap:normal;}'
     +'.qrow.hist-q td{box-shadow: inset 0 5px 6px -5px rgba(0,0,0,.22), inset 0 -5px 6px -5px rgba(0,0,0,.22);}'
     +'#view-sales .sales-validity{display:inline-flex;flex-direction:column;gap:1px;line-height:1.25;white-space:nowrap;}'
@@ -6589,9 +6937,10 @@ function renderSalesFolded(){
     +'.drow td{background:#f8fafc;border-top:1px solid #dbe3ec;border-bottom:1px solid #dbe3ec;box-shadow: inset 0 10px 10px -10px rgba(15,43,70,.20), inset 0 -10px 10px -10px rgba(15,43,70,.20);}'
     +'.drow.hist-q td{background:#f4f7fa;border-top:1px solid #dbe3ec;border-bottom:1px solid #dbe3ec;box-shadow: inset 0 10px 10px -10px rgba(15,43,70,.20), inset 0 -10px 10px -10px rgba(15,43,70,.20);}'
     +'.drow.hist-q td:first-child{box-shadow: inset 3px 0 0 -1px #cbd5e1, inset 0 10px 10px -10px rgba(15,43,70,.20), inset 0 -10px 10px -10px rgba(15,43,70,.20);}</style>';
-  const priceWidth=(32/Math.max(1,COLS.length)).toFixed(2)+'%';
-  const salesColgroup='<colgroup><col style="width:3%"><col style="width:9%"><col style="width:8%"><col style="width:13%"><col style="width:7%"><col style="width:9%">'+COLS.map(()=>'<col style="width:'+priceWidth+'">').join('')+'<col style="width:7%"><col style="width:12%"></colgroup>';
-   let html=FOLDSTYLE+'<table class="data-table sales-rate-table sales-source-rate-table'+(hasHistory?' sales-rate-has-history':'')+(COLS.length===1?' sales-rate-single-ctype':'')+'">'+salesColgroup+'<thead><tr>'+quoteSelectAllHeader('运价')+'<th title="点击船司名称可打开官网">船司（点击打开）</th><th>起运港</th><th>目的港</th>'+salesSortHeader('etd')+salesSortHeader('validity')+COLS.map(type=>salesSortHeader(COMPANY_PRICE_SORT_FIELDS[type])).join('')+salesSortHeader('message_time','消息时间')+'<th>操作</th></tr></thead>';
+  const actionWidth=hasHistory?17:14;
+  const priceWidth=((100-49-7-actionWidth)/Math.max(1,COLS.length)).toFixed(2)+'%';
+  const salesColgroup='<colgroup><col style="width:3%"><col style="width:9%"><col style="width:8%"><col style="width:13%"><col style="width:7%"><col style="width:9%">'+COLS.map(()=>'<col style="width:'+priceWidth+'">').join('')+'<col style="width:7%"><col style="width:3%"><col style="width:'+(actionWidth-3)+'%"></colgroup>';
+   let html=FOLDSTYLE+'<table class="data-table sales-rate-table sales-source-rate-table'+(hasHistory?' sales-rate-has-history':'')+(COLS.length===1?' sales-rate-single-ctype':'')+'">'+salesColgroup+'<thead><tr>'+quoteSelectAllHeader('运价')+'<th title="点击船司名称可打开官网">船司</th><th>起运港</th><th>目的港</th>'+salesSortHeader('etd')+salesSortHeader('validity')+COLS.map(type=>salesSortHeader(COMPANY_PRICE_SORT_FIELDS[type])).join('')+salesSortHeader('message_time','消息时间')+'<th class="spot-plain-cell">现舱</th><th>操作</th></tr></thead>';
   // 按航线分类：一条航线一个 tbody（标题行可折叠）；gi 仍用原分组下标，历史行/详情事件依赖它
   // 每组代表行 = 当前生效价；若整组只剩历史/已被覆盖，用最近一条历史兜底显示，
   // 避免“无当前价→空组展开啥也没有、且被误归未注明航线”。
@@ -6660,13 +7009,14 @@ function quoteRow(q, gi, isHist, did, COLS, histN, prev){
   var pickCell='<td class="quote-pick-cell"><input type="checkbox" class="quote-pick" data-quote-key="'+esc(quoteKey)+'" aria-label="选择 '+esc(q.pol||'')+' 至 '+esc(q.pod||'')+' 报价"'+(checked?' checked':'')+((isHist||noCur||!quoteKey)?' disabled':'')+' onclick="quotePickClick(event,this)" onkeydown="event.stopPropagation()" onchange="toggleQuoteSelection(this)" title="'+(isHist||noCur?'历史或失效报价不可加入':'加入报价表')+'"></td>';
   var row='<tr class="qrow'+(isHist?' hist-q':'')+(expired?' is-expired':'')+'" data-gi="'+gi+'" data-did="'+did+'"'+style+'>'
     +pickCell
-    +'<td class="quote-45-host sales-carrier-cell" data-label="船司" data-feedback-field="carrier">'+quote45CornerHtml(q)+'<b>'+carrierWebsite(q.carrier)+'</b>'+hazTag+'<div style="font-size:11px;color:var(--ink-muted)">'+spotTag+tag+upd+feedbackTag+'</div></td>'
+    +'<td class="quote-45-host sales-carrier-cell" data-label="船司" data-feedback-field="carrier">'+quote45CornerHtml(q)+'<b>'+carrierWebsite(q.carrier)+'</b>'+hazTag+'<div style="font-size:11px;color:var(--ink-muted)">'+tag+upd+feedbackTag+'</div></td>'
     +quotePortCell(q,'pol')
     +quotePortCell(q,'pod')
      +'<td class="sales-etd-cell" data-label="船期ETD">'+(fmtEtd(q.etd)||'—')+'</td>'
      +'<td class="sales-validity-column" data-label="有效期"><div class="sales-validity-cell'+aiValidity+'"'+aiTitle+'>'+foldValid(q)+'</div></td>'
     +COLS.map(function(c){return foldCabCell(q,c);}).join('')
      +'<td data-label="消息时间" class="sales-message-time sales-message-column" style="color:var(--ink-muted)">'+salesTableTimeHtml(q.message_time)+'</td>'
+    +'<td data-label="现舱" class="spot-plain-cell">'+(q.space_type==='现舱'?'<span class="spot-plain">现舱</span>':'')+'</td>'
     +'<td data-label="操作" class="sales-action-column"><div class="sales-rate-actions">'+detailBtn+feedbackBtn+histBtn+'</div></td></tr>';
   return row;
 }
@@ -7678,8 +8028,8 @@ function quotationClipboard(){
   const singleTitleStyle=titleBorder+'background-color:#112e49;color:#fff;font-family:'+fontBody+';font-size:'+px(15)+';line-height:1.4;font-weight:700;letter-spacing:.08em;padding:'+px(11)+' '+px(13)+';vertical-align:middle;';
   const singleHeaderStyle=singleBase+'background-color:#edf3f8;font-size:'+px(12.5)+';font-weight:600;';
   const headerStyle=multiBase+'background-color:#edf3f8;font-size:'+px(11.2)+';line-height:1.3;font-weight:600;padding:'+px(8)+' '+px(7)+';';
-  const priceStyle='color:#fa8c16;font-weight:700;';
-  const valueCell=(col,value,single=false,rowspan=1,bgcolor='#fff')=>{const price=quoteEditorIsPrice(kind,col.label),color=price?'#fa8c16':'#0f2b46',exported=quoteEditorExportValue(kind,col,value),text=esc(exported).replace(/\n/g,'<br>'),fontSize=single?px(14):px(12);return '<td'+attr+(rowspan>1?' rowspan="'+rowspan+'"':'')+' nowrap="nowrap" bgcolor="'+bgcolor+'" background="'+bgcolor+'" style="'+(single?singleBase:multiBase)+'background-color:'+bgcolor+';white-space:nowrap;'+(price?priceStyle:'')+'"><font face="'+fontFace+'" color="'+color+'" size="'+valueFontTag+'" style="font-size:'+fontSize+'">'+text+'</font></td>';};
+  const priceStyle='color:#ff4800;font-weight:700;';
+  const valueCell=(col,value,single=false,rowspan=1,bgcolor='#fff')=>{const price=quoteEditorIsPrice(kind,col.label),color=price?'#ff4800':'#0f2b46',exported=quoteEditorExportValue(kind,col,value),text=esc(exported).replace(/\n/g,'<br>'),fontSize=single?px(14):px(12);return '<td'+attr+(rowspan>1?' rowspan="'+rowspan+'"':'')+' nowrap="nowrap" bgcolor="'+bgcolor+'" background="'+bgcolor+'" style="'+(single?singleBase:multiBase)+'background-color:'+bgcolor+';white-space:nowrap;'+(price?priceStyle:'')+'"><font face="'+fontFace+'" color="'+color+'" size="'+valueFontTag+'" style="font-size:'+fontSize+'">'+text+'</font></td>';};
   const widths=quoteEditorCopyWidths(kind,columns,table),colgroup='<colgroup>'+widths.map(width=>'<col width="'+Math.max(1,Math.round(copyWidth*width/100))+'" style="width:'+width.toFixed(2)+'%">').join('')+'</colgroup>';
   let markup;
   if(table.rows.length===1){
@@ -7762,26 +8112,22 @@ function detailRow(q, gi, isHist, did){
   if (!entries.length && q.entry_id) entries = [[q.container_type || '运价', q.entry_id]];
   const primaryEntry = entries.length ? entries[0][1] : null;
   const primaryRows = primaryEntry ? feedbackRows(q, primaryEntry) : [];
+  const deleteButton = salesItemDeleteButton('rates', q, true);
   const extraBlock = feedbackExtraFieldsHtml(q, entries,
     ['service_name','destination_terminal','validity_raw','free_days','transit_days','dead_freight','remark'],
     Object.values(q.cab_entry_id || {}).some(Boolean) ? ['price_usd'] : []);
-  function kv(k,v,field){
-    var rows=entries.length ? feedbackRows(q,entries[0][1]) : [];
-    return '<div class="detail-item"><span class="lbl">'+k+'</span><span class="val">'+feedbackFieldHtml(v,field,rows)+'</span></div>';
-  }
   var ids = Object.values(q.cab_entry_id || {}).filter(function(v,i,a){ return v && a.indexOf(v)===i; });
   if (!ids.length && q.entry_id) ids = [q.entry_id];
   var idHtml = ids.map(function(v){ return idChip(String(v), String(v).slice(0,12)+'…'); }).join(' ');
+  const infoButton = salesSystemInfoButton([['来源群',q.source_group],['发送人',q.sender],['入库时间',displayMinuteTime(q.synced_at)],['消息时间',displayMinuteTime(q.message_time)]],idHtml);
   var termsBlock = salesTransferTermsCard('rates',q,primaryRows);
   var remarkBlock = visibleBusinessRemark(q.remark) ? '<section class="company-detail-section"><h4>备注</h4><div class="detail-item" data-feedback-field="remark"><div class="sales-detail-note">'+feedbackFieldHtml(q.remark,'remark',primaryRows)+'</div></div></section>' : '';
-  var srcBlock = '<section class="company-detail-section sales-rate-source"><h4>来源信息</h4><div class="sales-rate-source-fields">'+kv('来源群',q.source_group)+kv('发送人',q.sender)+kv('入库时间',displayMinuteTime(q.synced_at))+kv('消息时间',displayMinuteTime(q.message_time))+'</div></section>';
   var filesBlock = salesSourceFilesBlock(q);
   var rawBlock = q.message_text ? '<section class="company-detail-section detail-raw"><h4>消息原文</h4><pre>'+highlightSalesMatches(q.message_text, q, 'rates')+'</pre></section>' : '';
   var imgBlock = (q.images && q.images.length) ? '<section class="company-detail-section sales-detail-media detail-raw"><h4>图片（'+q.images.length+'）</h4><div class="sales-detail-images">'+imagesBlock(q.images,200)+'</div></section>' : '';
-  return '<tr class="drow'+(isHist?' hist-q':'')+'" data-gi="'+gi+'" data-did="'+did+'" data-open="0"'+style+'><td colspan="'+(8+salesVisibleCtypes().length)+'">'
-    +'<div class="sales-detail sales-local-rate-detail"><div class="company-detail-header"><div class="company-detail-meta"><strong>详情</strong></div><div class="company-detail-origin"><span><strong>群聊：</strong>'+esc(q.source_group||'')+'</span><span><strong>发送人：</strong>'+esc(q.sender||'')+'</span><span><strong>消息时间：</strong>'+esc(displayMinuteTime(q.message_time)||'')+'</span></div><button type="button" class="company-detail-close" onclick="closeLocalRateDetail(this)">收起</button></div>'
-    +'<div class="company-detail-body"><div class="feedback-editor-host"></div>'+(extraBlock?'<section class="company-detail-section"><h4>补充信息</h4>'+extraBlock+'</section>':'')+termsBlock+rawBlock+srcBlock+filesBlock+imgBlock+remarkBlock
-    +'<section class="company-detail-section detail-item"><h4>条目 ID</h4><div class="sales-detail-ids">'+(idHtml || '—')+'</div></section></div></div>'
+  return '<tr class="drow'+(isHist?' hist-q':'')+'" data-gi="'+gi+'" data-did="'+did+'" data-open="0"'+style+'><td colspan="'+(9+salesVisibleCtypes().length)+'">'
+    +'<div class="sales-detail sales-local-rate-detail system-info-enabled"><div class="company-detail-header"><div class="company-detail-meta"><strong>详情</strong></div><div class="company-detail-origin"><span><strong>群聊：</strong>'+esc(q.source_group||'')+'</span><span><strong>发送人：</strong>'+esc(q.sender||'')+'</span><span><strong>消息时间：</strong>'+esc(displayMinuteTime(q.message_time)||'')+'</span></div><div class="sales-detail-header-actions">'+infoButton+deleteButton+'<button type="button" class="company-detail-close" onclick="closeLocalRateDetail(this)">收起</button></div></div>'
+    +'<div class="company-detail-body"><div class="feedback-editor-host"></div>'+(extraBlock?'<section class="company-detail-section"><h4>补充信息</h4>'+extraBlock+'</section>':'')+termsBlock+rawBlock+filesBlock+imgBlock+remarkBlock+'</div></div>'
     +'</td></tr>';
 }
 function closeLocalRateDetail(button) {
@@ -7817,6 +8163,10 @@ function setSalesDetailOpen(row, open) {
     button.setAttribute('aria-expanded', String(open));
   }
 }
+function trackRateDetailOpen(target,componentLabel='查看运价详情'){
+  if(!S.auth?.user_id)return;
+  enqueueInteraction({event_type:'ui_click',component:'sales_rate_detail',component_label:componentLabel,action:'open',target:String(target||'')});
+}
 function toggleDetail(btn,awardClick=false){
   var did=btn.getAttribute('data-did');
   var r=document.querySelector('tr.drow[data-did="'+did+'"]');
@@ -7829,7 +8179,7 @@ function toggleDetail(btn,awardClick=false){
     next=r.getAttribute('data-open')==='1'?'0':'1';
   }
   if(next==='1'){
-    if(awardClick&&S.auth?.user_id)enqueueInteraction({event_type:'ui_click',component:'sales_rate_detail',component_label:'查看运价详情',action:'open',target:did});
+    if(awardClick)trackRateDetailOpen(did);
     // 只允许同时展开一条：展开新详情前，收起其他所有已展开的详情
     document.querySelectorAll('tr.drow[data-open="1"]').forEach(function(o){
       if(o.getAttribute('data-did')===did) return;
@@ -8460,6 +8810,7 @@ async function loadAccountProfile() {
   const readRevision=S.profileRevision, saveActive=Boolean(S.profileSaving), userId=S.auth?.user_id;
   $('profile-error').hidden=true;
   try {
+    // 人员账号库已迁到管理中心；这里只加载凭证/令牌等资料页扩展。
     if (isAdminRole()) { try { await loadAccountAdminModule(); } catch(error) { console.warn('[account-admin] 模块加载失败', error); } }
     const [result, credential] = await Promise.all([
       fetch('/api/account/profile').then(r=>r.json()),
@@ -8798,7 +9149,8 @@ function applyAccountAccess() {
   renderOpsOwnership();
   const accountTabs = document.querySelector('#view-account > .ops-tabs');
   if (accountTabs) accountTabs.hidden = !isAdminRole();
-  const allowedTabs = ['profile', ...(isAdminRole() ? ['system', 'publishers'] : [])];
+  // 人员账号库与报价发布人已迁到管理中心，账号页只保留“我的账号”。
+  const allowedTabs = ['profile'];
   document.querySelectorAll('#view-account .ops-tabs button').forEach(button => { button.hidden = !allowedTabs.includes(button.dataset.tab); });
   if (!allowedTabs.includes(S.accountTab)) S.accountTab = 'profile';
   ACCOUNT_TABS.forEach(k => $('panel-' + k)?.classList.toggle('active', k === S.accountTab));
@@ -9799,16 +10151,34 @@ async function loadPortHabits() {
 async function fetchJsonWithEtag(url, storageKey) {
   let cached = null;
   try { cached = JSON.parse(localStorage.getItem(storageKey) || 'null'); } catch (error) { cached = null; }
-  const headers = {};
-  if (cached && cached.etag) headers['If-None-Match'] = cached.etag;
-  const response = await fetch(url, {cache:'no-store', headers});
-  if (response.status === 304 && cached && cached.data) return cached.data;
-  const data = await response.json();
-  const etag = response.headers.get('ETag');
-  if (etag) {
-    try { localStorage.setItem(storageKey, JSON.stringify({etag, data})); } catch (error) { /* 配额不足时跳过缓存 */ }
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const headers = {};
+    if (cached && cached.etag && attempt === 0) headers['If-None-Match'] = cached.etag;
+    try {
+      const response = await fetch(url, {cache:'no-store', headers});
+      if (response.status === 304 && cached && cached.data) return cached.data;
+      const text = await response.text();
+      if (!text) throw new Error('服务器返回空响应');
+      let data;
+      try { data = JSON.parse(text); }
+      catch (error) { throw new Error('响应不完整（' + (text.length / 1024).toFixed(0) + ' KB）'); }
+      if (!response.ok && (!data || typeof data !== 'object')) throw new Error('HTTP ' + response.status);
+      const etag = response.headers.get('ETag');
+      if (etag) {
+        try { localStorage.setItem(storageKey, JSON.stringify({etag, data})); } catch (error) { /* 配额不足时跳过缓存 */ }
+      }
+      return data;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 500));
+    }
   }
-  return data;
+  if (cached && cached.data) {
+    console.warn('[master] 读取失败，使用本地缓存', lastError);
+    return cached.data;
+  }
+  throw new Error((lastError && lastError.message) || '主数据读取失败');
 }
 async function loadMasterData() {
   if (masterDataLoaded || masterDataLoading) return;
@@ -13456,12 +13826,30 @@ async function pdApproveAllPassed() {
   await ensureToken(); if (!requireToken()) return;
   const b = $('pd-bulk');
   const started = performance.now();
-  const progress = setInterval(function() {
-    if (b) b.textContent = '放行中… ' + ((performance.now() - started) / 1000).toFixed(1) + 's';
-  }, 500);
-  if (b) { b.disabled = true; b.textContent = '放行中… 0.0s'; }
-  const r = await postJSON('/api/pending/approve_all', { kind: '', ownership:opsOwnership() });
-  clearInterval(progress);
+  const renderProgress = function(done, total) {
+    if (!b) return;
+    const pct = total ? Math.min(100, Math.round(done * 100 / total)) : 0;
+    b.innerHTML = '<span class="pd-bulk-fill" style="width:' + pct + '%"></span>'
+      + '<span class="pd-bulk-label">放行中 ' + pct + '% · ' + done + '/' + total + ' 组</span>';
+  };
+  if (b) { b.disabled = true; renderProgress(0, 0); b.innerHTML = '<span class="pd-bulk-fill" style="width:0"></span><span class="pd-bulk-label">放行中…</span>'; }
+  const start = await postJSON('/api/pending/approve_all', { kind: '', ownership:opsOwnership(), async:true });
+  let r = null;
+  if (!start || !start.ok || !start.job_id) {
+    r = start;
+  } else {
+    const jobId = start.job_id;
+    const deadline = started + 10 * 60 * 1000;
+    while (performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      const p = await fetch(opsUrl('/api/pending/approve_all/progress?id=' + encodeURIComponent(jobId)), {cache:'no-store'})
+        .then(x => x.json()).catch(() => null);
+      if (!p || !p.ok) { r = { ok:false, error:(p && p.error) || '进度读取失败' }; break; }
+      renderProgress(p.done || 0, p.total || 0);
+      if (p.status !== 'running') { r = p.result || { ok:false, error:p.error || '放行失败' }; break; }
+    }
+    if (!r) r = { ok:false, error:'放行超时，请刷新查看结果' };
+  }
   if (!r || !r.ok) {
     toast('一键放行失败：' + ((r && (r.error || r.raw)) || ''), 'error');
     pdBulkCount(); return;

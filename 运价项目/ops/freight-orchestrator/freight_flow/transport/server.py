@@ -19,6 +19,8 @@ from freight_flow.services.trace import trace_detail, trace_index
 from freight_flow.services.workflow import validate_schema
 from freight_flow.transport.agent import PRODUCTION_SCHEMAS, SCHEMAS
 from freight_flow.transport.runtime_control import RuntimeControl
+from freight_flow.transport import trace_remote_store
+from freight_flow.transport.trace_publisher import start_publisher
 
 
 def server(store, web, port=PORT, runtime_control=None, bind_host=HOST):
@@ -49,7 +51,9 @@ def server(store, web, port=PORT, runtime_control=None, bind_host=HOST):
             if query.path == "/favicon.ico":
                 return self.reply(b"", code=204, content="image/x-icon")
             if query.path == "/":
-                return self.reply(web.read_bytes(), content="text/html; charset=utf-8")
+                # 根页面读的是旧 health 契约，会把群数显示成 0；统一转到工作台。
+                return self.reply({"ok": True, "data": {"redirect": STUDIO_PATH}}, code=302,
+                                  headers={"Location": STUDIO_PATH})
             if query.path == STUDIO_PATH:
                 studio = web.with_name("studio.html")
                 if not studio.is_file():
@@ -109,6 +113,30 @@ def server(store, web, port=PORT, runtime_control=None, bind_host=HOST):
             if not self.valid_host():
                 return self.reply({"ok": False, "error": "invalid host"}, code=403)
             query = urlparse(self.path)
+            if query.path == trace_remote_store.TRACE_WRITE_PATH:
+                if not trace_remote_store.authorized(self.headers.get("Authorization", "")):
+                    return self.reply({"ok": False, "error": "unauthorized"}, code=401)
+                if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+                    return self.reply({"ok": False, "error": "json required"}, code=415)
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return self.reply({"ok": False, "error": "invalid request size"}, code=400)
+                if length <= 0:
+                    return self.reply({"ok": False, "error": "invalid request size"}, code=400)
+                if length > trace_remote_store.MAX_BODY_BYTES:
+                    return self.reply({"ok": False, "error": "payload too large"}, code=413)
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                    batch = trace_remote_store.validate(payload)
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    return self.reply({"ok": False, "error": str(exc)}, code=422)
+                try:
+                    data = trace_remote_store.write(batch)
+                except Exception as exc:  # noqa: BLE001 - production store outage
+                    logging.warning("[trace-intake] write failed: %s", type(exc).__name__)
+                    return self.reply({"ok": False, "error": "trace store unavailable"}, code=503)
+                return self.reply({"ok": True, "data": data})
             if query.path == DWS_LOGIN_PATH:
                 if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
                     return self.reply({"ok": False, "error": "json required"}, code=415)
@@ -298,4 +326,7 @@ def server(store, web, port=PORT, runtime_control=None, bind_host=HOST):
                 self.wfile.write(data)
             except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                 pass  # Browser navigation can close a completed request before its body is read.
+    publisher = start_publisher(store.path)
+    if publisher is not None:
+        logging.info("[trace-publisher] started for %s", os.environ.get("FREIGHT_TRACE_REMOTE_URL", ""))
     return ThreadingHTTPServer((bind_host, port), Handler)

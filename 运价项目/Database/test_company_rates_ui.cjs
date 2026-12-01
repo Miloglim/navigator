@@ -169,9 +169,9 @@ vm.runInContext(currencyHelpers+selectionHeaders+carrierLink+quoteEditorContaine
   assert(!rendered.includes('>船期ETD')&&!rendered.includes('data-label="船期ETD"'),'empty ETD column is removed from internal inquiry rows');
   assert(rendered.includes('>更新时间')&&rendered.includes('>航管'),'internal inquiry exposes business update and operator columns');
   assert(rendered.includes('>班期</th>'),'internal inquiry exposes the schedule summary column');
-  assert(rendered.includes('最快10天/周四')&&rendered.includes('直达 · 共2个船期'),'schedule summary splits transit from routing and count');
+  assert(rendered.includes('10 天/周四')&&rendered.includes('直达')&&rendered.includes('共2个船期'),'schedule summary splits transit, weekday, routing and count into three lines');
   assert(rendered.includes('data-label="更新时间"'),'business update cell uses the full column label');
-  assert(rendered.includes('10-09')&&rendered.includes('16:44'),'business update timestamp is rendered in Shanghai time');
+  assert(rendered.includes('10-09 16:44')&&rendered.includes('更新'),'business update timestamp matches the company system');
   assert(rendered.includes('王嘉欣')&&!rendered.includes('company-operator-branch'),'operator name is shown without an organization subtitle');
   assert(rendered.includes('公司组：经济舱'),'company organization remains available as link context');
   assert(rendered.includes('dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=wang-jiaxin'),'operator links to a DingTalk conversation');

@@ -833,6 +833,24 @@ class Production:
         expected = {self.duplicate_fingerprint(kind, r) for kind, items in records.items() for r in items}
         return expected, actual
 
+    def delivery_key(self, kind, record):
+        """交付核对键：忽略备注与来源行，只认业务字段；台账改写备注不应判为未送达。"""
+        normalized = dict(record)
+        normalized.pop('_source_row', None)
+        normalized['备注'] = ''
+        normalized['partial_review'] = False
+        normalized['message_partial_review'] = False
+        return self.duplicate_fingerprint(kind, normalized)
+
+    def delivered_keys(self, source, records):
+        delivered = set()
+        for row in self.pending_rows(source):
+            if row['payload'].get('消息原文') != source['text']:
+                continue
+            payload = {**row['payload'], **(row.get('resolved') or {})}
+            delivered.add(self.delivery_key(row['kind'], payload))
+        return delivered, {self.delivery_key(kind, r) for kind, items in records.items() for r in items}
+
     def submit(self, source, records, folder):
         expected, actual = self.covered(source, records)
         receipts = []
@@ -841,9 +859,20 @@ class Production:
             for batch in self.ledger.chunks(missing):
                 self.write_guard()
                 response = self.ledger.submit_missing(kind, batch)
-                if not response.get('ok') or not (response.get('coverage') or {}).get('ok'):
-                    # No blind immediate retry. Next lease first reads the ledger to resolve uncertain delivery.
+                if not response.get('ok'):
                     raise RuntimeError('送审回执未证明完整交付；下一次先读回再补缺')
+                if not (response.get('coverage') or {}).get('ok'):
+                    # 台账会把一条记录拆成多行（如一价对多船司）或按内容键去重，
+                    # 指纹与条数都不再一一对应；以台账回执的入库条数为准，不足再读回核对。
+                    staged = int(response.get('staged') or 0)
+                    preserved = len(response.get('preserved_ids') or [])
+                    if staged + preserved >= len(batch):
+                        response = {**response, 'verified_by_receipt': True}
+                    else:
+                        delivered, expected_keys = self.delivered_keys(source, records)
+                        if expected_keys - delivered:
+                            raise RuntimeError('送审回执未证明完整交付；下一次先读回再补缺')
+                        response = {**response, 'verified_by_readback': True}
                 receipts.append(response)
         result = {'expected': len(expected), 'receipts': receipts, 'already_covered': len(expected & actual.keys())}
         atomic_json(folder / 'submission.json', result)

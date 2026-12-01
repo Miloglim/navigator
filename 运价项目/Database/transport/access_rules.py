@@ -11,7 +11,7 @@ from core.message_board_contracts import MESSAGE_BOARD_ROUTE, MESSAGE_BOARD_CREA
 from core.notification_contracts import (NOTIFICATION_GET_ROUTES, NOTIFICATION_POST_ROUTES,
                                           NOTIFICATION_PUBLISH_ROUTE)
 from core.live_update_contracts import LIVE_REVISION_ROUTE
-from core.feedback_contracts import FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE
+from core.feedback_contracts import FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE, PUBLISHED_ITEM_DELETE_ROUTE
 from core.activity_contracts import (ACTIVITY_EVENTS_ROUTE, ACTIVITY_PAGE_OPEN_ROUTE,
                                      ACTIVITY_INTERACTIONS_ROUTE, ACTIVITY_QUOTE_USAGE_ROUTE, ACTIVITY_SUMMARY_ROUTE,
                                      ACTIVITY_TIMELINE_ROUTE)
@@ -45,8 +45,8 @@ from core.contracts import (ROLE_SUPERADMIN, ROLE_ADMIN, ROLE_OPERATOR, ROLE_SAL
 SALES_GET = frozenset({"/api/rates", "/api/space", SPACE_OFFERS_ROUTE, "/api/rates_grouped", "/api/space_grouped",
                        SALES_GROUP_SUMMARY_ROUTE, SALES_PORT_HABITS_ROUTE, FEEDBACK_ROUTE, COMPANY_RATE_TASK_ROUTE,
                        "/api/master", "/api/options", "/api/bootstrap", "/api/stats", CONTENT_VERSION_ROUTE})
-OPS_GET = frozenset({"/api/pending", REVIEW_ISSUES_ROUTE, "/api/audit", "/api/audit-hints", "/api/group-stats",
-                     "/api/queue-stats"})
+OPS_GET = frozenset({"/api/pending", "/api/pending/approve_all/progress", REVIEW_ISSUES_ROUTE,
+                     "/api/audit", "/api/audit-hints", "/api/group-stats", "/api/queue-stats"})
 ADMIN_GET = ADMIN_GET_ROUTES | frozenset({ACCOUNT_RECOVERY_ROUTE, PUBLISHER_ACCOUNTS_ROUTE, "/api/operators", "/api/chat-groups", "/api/export", "/api/alias",
                        "/api/shadow", "/api/candidates", SYSTEM_READINESS_ROUTE,
                        MONITORING_SUMMARY_ROUTE, MONITORING_GROUPS_ROUTE, MONITORING_RUNS_ROUTE,
@@ -115,7 +115,7 @@ def authorize(method, path, role=None, agent=False):
     if role:
         if role in AUTHENTICATED_ROLES and method == "GET" and path == LIVE_REVISION_ROUTE:
             return ok({"principal": role})
-        shared = (method == "GET" and (path in SALES_GET or path in (SYSTEM_HEALTH_ROUTE, ACCOUNT_PROFILE_ROUTE, GROWTH_ROUTE, ROUTE_UPDATES_ROUTE) or path.startswith("/images/"))) or (method == "POST" and path in (MASTER_RESOLVE_ROUTE, GROWTH_SEARCH_ROUTE, SALES_GROUP_VISIT_ROUTE, SALES_GROUP_HISTORY_CLEAR_ROUTE, FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE, ACTIVITY_PAGE_OPEN_ROUTE, ACTIVITY_QUOTE_USAGE_ROUTE, ACTIVITY_INTERACTIONS_ROUTE, PRESENCE_HEARTBEAT_ROUTE, PRESENCE_CLOSE_ROUTE, COMPANY_RATE_QUERY_ROUTE, COMPANY_REALTIME_QUERY_ROUTE, ROUTE_WATCHES_ROUTE, ROUTE_WATCH_DELETE_ROUTE, ROUTE_UPDATE_READ_ROUTE))
+        shared = (method == "GET" and (path in SALES_GET or path in (SYSTEM_HEALTH_ROUTE, ACCOUNT_PROFILE_ROUTE, GROWTH_ROUTE, ROUTE_UPDATES_ROUTE) or path.startswith("/images/"))) or (method == "POST" and path in (MASTER_RESOLVE_ROUTE, GROWTH_SEARCH_ROUTE, SALES_GROUP_VISIT_ROUTE, SALES_GROUP_HISTORY_CLEAR_ROUTE, FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE, PUBLISHED_ITEM_DELETE_ROUTE, ACTIVITY_PAGE_OPEN_ROUTE, ACTIVITY_QUOTE_USAGE_ROUTE, ACTIVITY_INTERACTIONS_ROUTE, PRESENCE_HEARTBEAT_ROUTE, PRESENCE_CLOSE_ROUTE, COMPANY_RATE_QUERY_ROUTE, COMPANY_REALTIME_QUERY_ROUTE, ROUTE_WATCHES_ROUTE, ROUTE_WATCH_DELETE_ROUTE, ROUTE_UPDATE_READ_ROUTE))
         if role in AUTHENTICATED_ROLES and shared:
             return ok({"principal": role})
         if role in (ROLE_SUPERADMIN, ROLE_ADMIN, ROLE_OPERATOR) and ((method == "GET" and path in OPS_GET) or

@@ -123,7 +123,7 @@ assert(!source.includes('test-feedback-disabled'), 'client download placeholder 
       current:{content_key:'cached-rate',entry_id:'cached-rate',carrier:'MSC',pol:'SHANGHAI',pod:'SANTOS',route:'南美东',message_time:'2026-10-16 10:00',cab:{'20GP':2800}},history:[]
     }]}));
     await page.waitForFunction(() => document.querySelector('#table-container')?.textContent.includes('SANTOS'));
-    assert.deepEqual((await page.locator('.sales-rate-table thead th').allInnerTexts()).slice(1,4),['船司（点击打开）','起运港','目的港'],'origin and destination must be separate headers');
+    assert.deepEqual((await page.locator('.sales-rate-table thead th').allInnerTexts()).slice(1,4),['船司','起运港','目的港'],'origin and destination must be separate headers');
     assert.deepEqual(await page.locator('.sales-rate-table .qrow').first().evaluate(row=>[row.querySelector('.sales-pol-cell')?.innerText.trim(),row.querySelector('.sales-pod-cell')?.innerText.trim()]),['SHANGHAI','SANTOS'],'origin and destination must render in separate cells');
     const alignedColumns=await page.evaluate(()=>{const table=document.querySelector('.sales-rate-table'),row=table.querySelector('.qrow');return{validity:[getComputedStyle(table.querySelector('th[data-sales-sort="validity"]')).textAlign,getComputedStyle(row.querySelector('.sales-validity-column')).textAlign],message:[getComputedStyle(table.querySelector('th.sales-message-head')).textAlign,getComputedStyle(row.querySelector('.sales-message-column')).textAlign]};});
     assert.deepEqual(alignedColumns,{validity:['center','center'],message:['center','center']},'centered field values require matching centered headers');

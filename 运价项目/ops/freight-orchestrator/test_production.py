@@ -218,6 +218,33 @@ class ProductionTests(unittest.TestCase):
         self.assertTrue(result['ok'])
         self.assertEqual(result['priced_cells'], 2)
 
+    def test_coverage_ignores_country_suffix_on_observed_port(self):
+        record = {'section_role': 'product', '起运港': '全国基本港', '目的港': 'Milano',
+                  '柜型': '20GP', '海运费USD': 4990, '航线': '地中海',
+                  '_source_row': 'image:1:row:52'}
+        inventory = [{'section_role': 'product', '起运港': '全国基本港',
+                      'pod': 'Milano, IT', 'container': '20GP', 'price': 4990,
+                      'source_row': 'image:1:row:52'}]
+        result = coverage([record], inventory)
+        self.assertTrue(result['ok'])
+
+    def test_coverage_accepts_ai_inferred_container_when_inventory_has_none(self):
+        record = {'section_role': 'product', '起运港': 'Yantian', '目的港': 'Gdansk',
+                  '柜型': '40HQ/HC', '海运费USD': 3550, 'AI判断': '是',
+                  '_source_row': 'text:1'}
+        inventory = [{'section_role': 'product', '起运港': 'Yantian', 'pod': 'Gdansk',
+                      'container': '', 'price': 3550, 'source_row': 'text:1'}]
+        result = coverage([record], inventory)
+        self.assertTrue(result['ok'])
+
+    def test_coverage_rejects_unmarked_container_when_inventory_has_none(self):
+        record = {'section_role': 'product', '起运港': 'Yantian', '目的港': 'Gdansk',
+                  '柜型': '40HQ/HC', '海运费USD': 3550, '_source_row': 'text:1'}
+        inventory = [{'section_role': 'product', '起运港': 'Yantian', 'pod': 'Gdansk',
+                      'container': '', 'price': 3550, 'source_row': 'text:1'}]
+        with self.assertRaisesRegex(ValueError, '明确报价格未覆盖'):
+            coverage([record], inventory)
+
     def test_coverage_matches_iso_etd_against_chinese_etd_on_merged_rows(self):
         record = {'section_role': 'product', '起运港': 'Shanghai', '目的港': 'Karachi',
                   '柜型': '40HQ/HC', '海运费USD': 3800, '船期ETD': '2026-12-01',
@@ -1400,6 +1427,61 @@ class ProductionTests(unittest.TestCase):
             self.assertEqual(ledger.writes, 1)
             self.assertEqual(adapter.readback(source, records)['covered_ids'], [1])
 
+    def test_submit_accepts_when_readback_proves_delivery(self):
+        class NormalizingLedger(FakeLedger):
+            def submit_missing(self, kind, rows):
+                self.writes += 1
+                for rec in rows:
+                    # 台账入库会展开港群、归一船司并写回标准值，原件指纹必然对不上
+                    self.rows.append({'id': len(self.rows) + 1, 'kind': kind,
+                                      'payload': {**rec, '目的港': 'Santos', '起运港': 'Qingdao',
+                                                  '备注': (rec.get('备注') or '') + '；台账归一'}})
+                return {'ok': True, 'coverage': {'ok': False, 'missing': [rows[0]]}}
+
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = NormalizingLedger()
+            adapter = Production(PROJECT, Path(folder), None, None, ledger=ledger)
+            source = {'message_id': 'actual', 'text': 'original', 'group': {'name': 'g'}}
+            records = {'rates': [{'消息ID': 'actual', '来源群': 'g', '消息原文': 'original',
+                                  '海运费USD': 55, '柜型': '20GP', '目的港': 'Santos', '起运港': 'Qingdao'}]}
+            result = adapter.submit(source, records, Path(folder))
+            self.assertTrue(result['receipts'][0].get('verified_by_readback'))
+
+    def test_submit_still_fails_when_readback_missing(self):
+        class DroppingLedger(FakeLedger):
+            def submit_missing(self, kind, rows):
+                self.writes += 1
+                return {'ok': True, 'coverage': {'ok': False, 'missing': rows}}
+
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = DroppingLedger()
+            adapter = Production(PROJECT, Path(folder), None, None, ledger=ledger)
+            source = {'message_id': 'actual', 'text': 'original', 'group': {'name': 'g'}}
+            records = {'rates': [{'消息ID': 'actual', '来源群': 'g', '消息原文': 'original',
+                                  '海运费USD': 55, '柜型': '20GP'}]}
+            with self.assertRaises(RuntimeError):
+                adapter.submit(source, records, Path(folder))
+
+    def test_submit_accepts_ledger_split_by_receipt_count(self):
+        class SplittingLedger(FakeLedger):
+            def submit_missing(self, kind, rows):
+                self.writes += 1
+                for rec in rows:
+                    for carrier in ("EMC", "COSCO", "ONE"):
+                        self.rows.append({"id": len(self.rows) + 1, "kind": kind,
+                                          "payload": {**rec, "船司": carrier}})
+                return {"ok": True, "coverage": {"ok": False, "missing": rows},
+                        "staged": len(rows) * 3, "preserved_ids": []}
+
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = SplittingLedger()
+            adapter = Production(PROJECT, Path(folder), None, None, ledger=ledger)
+            source = {"message_id": "actual", "text": "original", "group": {"name": "g"}}
+            records = {"rates": [{"消息ID": "actual", "来源群": "g", "消息原文": "original",
+                                  "海运费USD": 55, "柜型": "20GP", "目的港": "Santos"}]}
+            result = adapter.submit(source, records, Path(folder))
+            self.assertTrue(result["receipts"][0].get("verified_by_receipt"))
+
     def test_readback_rejects_changed_price_and_wrong_source(self):
         with tempfile.TemporaryDirectory() as folder:
             ledger = FakeLedger()
@@ -1426,7 +1508,7 @@ class ProductionTests(unittest.TestCase):
             self.assertTrue(concurrent['concurrent'])
             self.assertEqual(json.loads(adapter.wm_path.read_text())['g'], pull['after'])
 
-    def test_failed_child_blocks_parent_cursor(self):
+    def test_failed_child_releases_parent_cursor_but_stays_visible(self):
         with tempfile.TemporaryDirectory() as folder:
             store = Store(Path(folder) / 'control.db')
             parent = store.enqueue('p', 'group:g', {}, ['reconcile', 'watermark'], mode='production-batch')
@@ -1435,8 +1517,11 @@ class ProductionTests(unittest.TestCase):
             task = store.claim('w')
             self.assertEqual(task['run_id'], child)
             store.finish(task, error='bad evidence', retryable=False)
-            self.assertIsNone(store.claim('w'))
-            self.assertNotEqual(store.detail(parent)['status'], 'DONE')
+            task = store.claim('w')
+            # 单条消息永久失败不能把整群水位卡死；失败仍留在该消息轮次里可见。
+            self.assertEqual(task['run_id'], parent)
+            self.assertEqual(task['stage'], 'reconcile')
+            self.assertEqual(store.detail(child)['status'], 'FAILED')
 
     def test_full_batch_restart_and_delivery_before_cursor(self):
         from types import SimpleNamespace

@@ -22,6 +22,7 @@
 `on_fail`：`block` 表示这条不过就是解析错，不能放行；`review` 表示转待核由人看。
 
 清单机器可读版在 `mechanical.json`，`verify.py` 直接读它，不重复实现一份。
+断言模式（`assertions.json`）与逐行模式都会跑这份清单，不会只比真值就跳过机械闸门。
 
 ## 当前收口
 

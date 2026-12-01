@@ -89,6 +89,7 @@ const ctx = vm.createContext({S:{auth:{role:'admin'}},opsOwnership:()=> 'all',op
   localStorage:{setItem(k,v){calls.push(['store',k,v]);}},
   fmtValidRange:(a,b)=>[a,b].join(' / '),fmtEtd:s=>s,dispName:s=>s,
   fmtTime:s=>s,pdConfBadge:()=>'',groupConfRank:()=>0,pdImagesBlock:()=>'',carrierWebsite:s=>s,
+  isHazCategory:value=>/HAZ|危险品|DG/i.test(String(value||'')),
   PD_SAVE_PENDING:{},collectCardFields:()=>({}),PD_VIEW_KEY:'view',PD_VIEW_SOURCE:'source',PD_VIEW_ENTRIES:'entries',PD_PAGE:50,PD_SOURCE_PAGE:10,
   PD:{kind:'',byid:{},open:{},snap:{},sync:{},view:'entries',page:3},
   CTYPE_UI_ORDER:['20GP','40HQ/HC','40GP','40NOR','45HQ/HC'],

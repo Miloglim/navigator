@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 import manualdb
 import manual_server
-from core.feedback_contracts import FEEDBACK_DISMISS_ROUTE, FEEDBACK_ROUTE
+from core.feedback_contracts import (FEEDBACK_DISMISS_ROUTE, FEEDBACK_ROUTE,
+                                     PUBLISHED_ITEM_DELETE_ROUTE)
 from core.notification_contracts import ITEM_FEEDBACK_NOTIFICATION_KIND
 from ops import item_feedback
 from transport.access_rules import authorize
@@ -101,8 +102,43 @@ class ItemFeedbackTest(unittest.TestCase):
         self.assertTrue(authorize("GET", FEEDBACK_ROUTE, "sales")["ok"])
         self.assertTrue(authorize("POST", FEEDBACK_ROUTE, "sales")["ok"])
         self.assertTrue(authorize("POST", FEEDBACK_DISMISS_ROUTE, "operator")["ok"])
+        for role in ("sales", "operator", "admin", "superadmin"):
+            self.assertTrue(authorize("POST", PUBLISHED_ITEM_DELETE_ROUTE, role)["ok"])
         self.assertFalse(authorize("POST", FEEDBACK_ROUTE, agent=True)["ok"])
         self.assertFalse(authorize("POST", FEEDBACK_ROUTE)["ok"])
+        self.assertFalse(authorize("POST", PUBLISHED_ITEM_DELETE_ROUTE, agent=True)["ok"])
+        self.assertFalse(authorize("POST", PUBLISHED_ITEM_DELETE_ROUTE)["ok"])
+
+    def test_shortcut_delete_removes_all_cabins_and_stales_feedback(self):
+        self.conn.execute(
+            "INSERT INTO freight_items(entry_id,content_key,record_type,pol,pod,carrier,container_type,price_usd,status,valid_from,valid_to,transport_mode) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("frt_test_2", "feedback-test-2", "rates", "SHA", "HAM", "MSC", "20GP", 1800, "当前生效",
+             "2000-01-01", "2099-12-31", "VIA Singapore"))
+        self.conn.execute(
+            "INSERT INTO freight_items(entry_id,content_key,record_type,pol,pod,carrier,container_type,price_usd,status,valid_from,valid_to,transport_mode) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("frt_other", "feedback-other", "rates", "SHA", "FRA", "MSC", "40HQ", 2800, "当前生效",
+             "2000-01-01", "2099-12-31", "VIA Singapore"))
+        self.conn.commit()
+        item_feedback.create(self.conn, "frt_test", {"price_usd": "2550"},
+                             {"price_usd": "2650"}, "依据", "usr_a", "销售甲", "2026-09-30 12:00:00")
+
+        stale = manualdb.delete_published_quote(
+            self.conn, "rates", "frt_test", "old-fingerprint", "2026-09-30 12:01:00")
+        self.assertFalse(stale["ok"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM freight_items").fetchone()[0], 3)
+
+        result = manualdb.delete_published_quote(
+            self.conn, "rates", "frt_test", "feedback-test", "2026-09-30 12:02:00")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["deleted"], 2)
+        self.assertEqual(set(result["entry_ids"]), {"frt_test", "frt_test_2"})
+        remaining = {row[0] for row in self.conn.execute("SELECT entry_id FROM freight_items")}
+        self.assertEqual(remaining, {"frt_other"})
+        feedback = self.conn.execute(
+            "SELECT status,resolved_by FROM item_feedback WHERE entry_id='frt_test'").fetchone()
+        self.assertEqual(tuple(feedback), ("stale", "published-item-delete"))
 
     def test_formal_price_change_makes_old_feedback_stale(self):
         item_feedback.create(self.conn, "frt_test", {"price_usd": "2550"},

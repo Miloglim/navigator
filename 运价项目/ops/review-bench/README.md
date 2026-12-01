@@ -10,14 +10,18 @@
 | 文件 | 谁写 | 说明 |
 | --- | --- | --- |
 | `input.json` | `make_case.py` | 原文、引用、发送人、图片清单，全部来自编排器留档 |
-| `baseline.json` | `make_case.py` | 当时引擎的抽取结果，**不等于正确**，只用于回归对比 |
+| `extract.json` | `make_case.py` | **抽取阶段**快照。去重、合并、价格分类都在之后的阶段发生，所以它不等于最终产品集，也不等于正确结论 |
 | `images/` | `make_case.py` | 原图（按 SHA-256 命名，扩展名按文件头还原） |
 | `meta.json` | `make_case.py` | run id、取用时间、`status`、是否缺图 |
 | `expected.json` | **人** | 人工最终结论，唯一真值 |
-| `actual.json` | 被测 Agent | 待验收的产出，格式与 `baseline.json` 相同 |
+| `assertions.json` | **人** | 只写确认过的结论（条数、有无、字段包含），适合"知道 9 条、不知道每条价格"的场景 |
+| `actual.json` | 被测 Agent | 待验收的最终产品集，格式同 `extract.json` |
 
 `expected.json` 只能来自人工结论、已放行记录或已确认的群规范，脚本不生成、模型不自产。
-没有 `expected.json` 的用例只算"已收料"，不参与验收（`--all` 会跳过）。
+一个用例有 `expected.json` 或 `assertions.json` 之一即可；两个都没有只算"已收料"。
+
+`actual.json` 必须是**最终产品集**（送审或放库口径），不能拿 `extract.json` 充数——
+抽取阶段还没去重、没合并同价档、没打价格分类，拿它比对只会得到阶段差异。
 
 ## 怎么用
 
@@ -34,7 +38,34 @@ python ops/review-bench/verify.py --case ops/review-bench/cases/<slug>/<消息ID
 python ops/review-bench/verify.py --all --json
 ```
 
+最终产品集来自台账，按消息导出（只读 SELECT，在装了 psycopg 的服务机上跑）：
+
+```powershell
+python ops/review-bench/export_actual.py --mid "<消息ID>" --case ops/review-bench/cases/<slug>/<消息ID>
+```
+
+台账字段与抽取 schema 有两处命名差异，导出脚本已统一：`rates` 归一为 `rate`；`币种` 与 `currency` 两处都认。默认排除 `rejected` 记录（它们不在有效产品集里），需要留证时加 `--include-rejected`。
+
 退出码 0 才算过。报告分四段：缺失、多余、字段差异、规则违规。
+`--all` 只跑有 `actual.json` 的用例，缺的会单独打印"待跑 N 个"。
+
+## 两种真值写法
+
+`expected.json` 是逐行真值，字段全比对，最严格，但要求人工把每一档价格都确认过。
+
+`assertions.json` 是结论式真值，适合"条数、有无、某字段必须包含"这类已确认但没逐行定价的场景：
+
+```json
+{"assertions": [
+  {"id": "A1", "desc": "UNIFEEDER 段合计 9 条", "where": {"船司": "UNIFEEDER"}, "count": {"equals": 9}},
+  {"id": "A2", "desc": "Sokhna 2 条", "where": {"目的港": "Sokhna"}, "count": {"equals": 2}},
+  {"id": "A3", "desc": "旧价不得计入", "where": {"目的港": "King Abdullah Port"}, "kind": "absent"},
+  {"id": "A4", "desc": "外配成本写进价格分类", "contains": {"价格分类": "外配成本"}, "count": {"min": 1}}
+]}
+```
+
+`where` 精确匹配，`contains` 子串匹配，`count` 支持 `equals`/`min`/`max`，`kind` 支持 `exists`/`absent`。
+每条都建议带 `_source` 指向群规范行号，方便复核。
 
 ## 比对口径
 

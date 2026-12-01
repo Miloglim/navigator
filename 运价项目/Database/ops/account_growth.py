@@ -1,6 +1,6 @@
 """Session-bound, append-only account experience persistence."""
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from core.contracts import ADMIN_ROLES, ok
@@ -15,6 +15,7 @@ from core.growth_contracts import (GROWTH_APPROVAL_EVENT, GROWTH_APPROVAL_POINTS
                                    GROWTH_GROUP_APPROVAL_EVENT,
                                    GROWTH_GROUP_APPROVAL_POINTS,
                                    GROWTH_SYNC_TABLE,
+                                   CENTER_SUPPORTED_EVENTS, CENTER_SUPPORTED_RULE_VERSION,
                                    GROWTH_HISTORY_SIZE,
                                    GROWTH_LEGACY_SEARCH_EVENT, GROWTH_REVIEW_EVENT,
                                    GROWTH_QUOTE_EDIT_EVENT, GROWTH_QUOTE_EDIT_POINTS,
@@ -29,6 +30,10 @@ from services.account_growth import (GROWTH_XP_PER_CYCLE, award_feedback,
 from ops import center_auth
 
 BUSINESS_TIMEZONE = ZoneInfo("Asia/Shanghai")
+CENTER_SYNC_INVALID_STREAK_LIMIT = 20
+CENTER_SYNC_MAX_ATTEMPTS = 24
+CENTER_SYNC_BACKOFF_BASE_SECONDS = 300
+CENTER_SYNC_BACKOFF_MAX_SECONDS = 3600
 CENTER_EVENT_MAX_POINTS = {
     GROWTH_LEGACY_SEARCH_EVENT: 2,
     GROWTH_SEARCH_EVENT: GROWTH_SEARCH_POINTS,
@@ -273,17 +278,30 @@ def award_business_activity(connection, user_id, activity_event, subjects=(), no
                           GROWTH_DAILY_CAP)
 
 
-def sync_center(connection, base_url, token, user_id, limit=100):
+def sync_center(connection, base_url, token, user_id, limit=100, now=None):
     """Drain durable Navigator growth facts into the central account authority."""
     if not base_url or not token or not user_id:
         return 0
+    current = now or datetime.now(BUSINESS_TIMEZONE)
+    stamp = current.isoformat(timespec="seconds")
     rows = connection.execute(
-        f"SELECT e.event_id,e.event_type,e.subject_key,e.points,e.rule_version,e.created_at "
+        f"SELECT e.event_id,e.event_type,e.subject_key,e.points,e.rule_version,e.created_at,o.attempts "
         f"FROM {GROWTH_SYNC_TABLE} o JOIN account_experience_events e ON e.event_id=o.event_id "
-        "WHERE o.user_id=? AND o.status='pending' ORDER BY e.created_at,e.event_id LIMIT ?",
-        (user_id, int(limit))).fetchall()
+        "WHERE o.user_id=? AND o.status='pending' "
+        "AND (o.next_attempt_at IS NULL OR o.next_attempt_at<=?) "
+        "ORDER BY e.created_at,e.event_id LIMIT ?",
+        (user_id, stamp, int(limit))).fetchall()
     sent = 0
+    invalid_streak = 0
     for row in rows:
+        rule_version = int(row["rule_version"])
+        if rule_version != CENTER_SUPPORTED_RULE_VERSION or row["event_type"] not in CENTER_SUPPORTED_EVENTS:
+            # 中心尚未支持该规则版本或事件类型：先留在本地，等中心升级后 replay。
+            connection.execute(
+                f"UPDATE {GROWTH_SYNC_TABLE} SET status='held',last_error=? WHERE event_id=?",
+                (f"中心暂不支持规则v{rule_version}/{row['event_type']}"[:500], row["event_id"]))
+            connection.commit()
+            continue
         try:
             occurred = datetime.fromisoformat(str(row["created_at"]))
             if occurred.tzinfo is None:
@@ -293,25 +311,40 @@ def sync_center(connection, base_url, token, user_id, limit=100):
             center_auth.record_growth_event(base_url, token, {
                 "eventId": row["event_id"], "sourceProduct": "navigator",
                 "eventType": row["event_type"], "subjectKey": row["subject_key"],
-                "points": points, "ruleVersion": int(row["rule_version"]),
+                "points": points, "ruleVersion": rule_version,
                 "occurredAt": occurred.isoformat(timespec="seconds"),
             })
             connection.execute(
-                f"UPDATE {GROWTH_SYNC_TABLE} SET status='sent',attempts=attempts+1,last_error=NULL,sent_at=? WHERE event_id=?",
-                (datetime.now(BUSINESS_TIMEZONE).isoformat(timespec="seconds"), row["event_id"]))
+                f"UPDATE {GROWTH_SYNC_TABLE} SET status='sent',attempts=attempts+1,last_error=NULL,sent_at=?,next_attempt_at=NULL WHERE event_id=?",
+                (stamp, row["event_id"]))
             connection.commit()
             sent += 1
         except center_auth.CenterAuthInvalid as error:
+            # 中心明确判定单条事件无效时不再无限重试，避免每次打开账号页都重打整批旧事件。
             connection.execute(
-                f"UPDATE {GROWTH_SYNC_TABLE} SET attempts=attempts+1,last_error=? WHERE event_id=?",
+                f"UPDATE {GROWTH_SYNC_TABLE} SET status='invalid',attempts=attempts+1,last_error=? WHERE event_id=?",
                 (str(error)[:500], row["event_id"]))
             connection.commit()
+            invalid_streak += 1
+            if invalid_streak >= CENTER_SYNC_INVALID_STREAK_LIMIT:
+                break
         except center_auth.CenterAuthError as error:
-            connection.execute(
-                f"UPDATE {GROWTH_SYNC_TABLE} SET attempts=attempts+1,last_error=? WHERE event_id=?",
-                (str(error)[:500], row["event_id"]))
+            attempts = int(row["attempts"] or 0) + 1
+            if attempts >= CENTER_SYNC_MAX_ATTEMPTS:
+                connection.execute(
+                    f"UPDATE {GROWTH_SYNC_TABLE} SET status='invalid',attempts=?,last_error=? WHERE event_id=?",
+                    (attempts, f"重试 {attempts} 次仍失败：{error}"[:500], row["event_id"]))
+            else:
+                delay = min(CENTER_SYNC_BACKOFF_MAX_SECONDS,
+                            CENTER_SYNC_BACKOFF_BASE_SECONDS * (2 ** min(attempts - 1, 10)))
+                retry_at = (current + timedelta(seconds=delay)).isoformat(timespec="seconds")
+                connection.execute(
+                    f"UPDATE {GROWTH_SYNC_TABLE} SET attempts=?,last_error=?,next_attempt_at=? WHERE event_id=?",
+                    (attempts, str(error)[:500], retry_at, row["event_id"]))
             connection.commit()
             break
+        else:
+            invalid_streak = 0
     return sent
 
 

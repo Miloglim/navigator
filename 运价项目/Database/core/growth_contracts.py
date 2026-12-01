@@ -49,6 +49,15 @@ CENTER_GROWTH_EVENTS = frozenset({
     GROWTH_TUTORIAL_EVENT, GROWTH_QUOTE_EDIT_EVENT,
 })
 
+# 管理中心当前只接收规则版本 2 及其 7 类事件；版本或类型不一致的事件只留在本地
+# outbox（held），等中心升级后用 replay 工具补发，避免每条都被 400 打回。
+CENTER_SUPPORTED_RULE_VERSION = 2
+CENTER_SUPPORTED_EVENTS = frozenset({
+    GROWTH_LEGACY_SEARCH_EVENT, GROWTH_SEARCH_EVENT, GROWTH_REVIEW_EVENT,
+    GROWTH_APPROVAL_EVENT, GROWTH_CORRECTION_EVENT,
+    GROWTH_GOVERNANCE_EVENT, GROWTH_GOVERNANCE_ITEM_EVENT,
+})
+
 GROWTH_EVENT_LABELS = {
     GROWTH_LEGACY_SEARCH_EVENT: "有效查询（旧规则）",
     GROWTH_SEARCH_EVENT: "有效查询",
@@ -102,6 +111,6 @@ GROWTH_DDL = """CREATE TABLE IF NOT EXISTS account_experience_events (
 
 GROWTH_SYNC_DDL = """CREATE TABLE IF NOT EXISTS account_growth_sync_outbox (
     event_id TEXT PRIMARY KEY, user_id TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sent')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sent','invalid','held')),
     attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
-    created_at TEXT NOT NULL, sent_at TEXT)"""
+    created_at TEXT NOT NULL, sent_at TEXT, next_attempt_at TEXT)"""

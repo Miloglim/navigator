@@ -5,6 +5,32 @@
  "group_cid": "cidQqEzlUURQfS2trbZpyIFWA==",
  "message_time": "2026-10-29 16:50:53",
  "sender": "Jelin（华南）李盈，不是上海！！",
+ "group_profile": {
+  "carriers": [
+   "OOCL",
+   "CHENXIN",
+   "ECON",
+   "WHL",
+   "MSC",
+   "KMTC",
+   "SITC"
+  ],
+  "routes": [
+   "红海",
+   "印巴",
+   "中东"
+  ],
+  "senders": {
+   "Jelin（华南）李盈，不是上海！！": "华南中印红成本、指导卖价、现舱和多船司文字/图片报价"
+  },
+  "templates": [
+   "rate_text",
+   "space_text",
+   "price_table"
+  ],
+  "image_expect": "price_table|space",
+  "forwards_to": []
+ },
  "text": "@所有人 **【自营UNIFEEDER】****广州南沙NANSHA ****更新 ****红海 ****成本价格！！下一水**  \n华南2026年WEEK 46 价格更新：  \n11 月 3 号至 11 月 9 日(运价已含 LSS)  \n**中东**  \n**船名：XIA MEN ZE AN 26001--11月14日--SOKHNA/JEDDEH/DJIBOUTI直达**  \nNANSHA  TO  SOKHNA—**4100/6200 **ALLIN—DIR—21DAYS FT  \nNANSHA  TO  JEDDEH—**8400/40HQ** ALLIN—DIR—21DAYS FT  \nNANSHA  TO  DJIBOUTI—**4700/7200** ALLIN—DIR—21DAYS FT  \nNANSHA  TO  AQABA—**4600/6700** ALLIN—VIA SOKHNA—21DAYS FT   \nNANSHA  TO  PORT SUDAN—**6300/10400** ALLIN ---VIA SOKHNA—21DAYS FT  \nDG单票确认  \n----------------------------------------------------------------------------------  \n**PS:免用箱规则看价格后面！**\n\n——引用 2026-10-28 11:42 Jelin（华南）李盈，不是上海！！ mID=msgrFTOyxYR9I7EbWFrg+KJAg==——\n@所有人 **【自营UNIFEEDER】** **更新****红海&东印****成本价格！！**  \n华南2026年WEEK 45 价格更新：  \n11 月 3 号至 11 月 9 日(运价已含 LSS)  \n**中东**  \n**船名：LOA PEACE/0003W—11 月 8 日—南沙&蛇口—SOK 直达**  \nSOKHNA—**5900/40HQ ALLIN**--DIR --轻货优先  \nJEDDAH(SCT) --**8300/40HQ ALLIN** --VIA SOKHNA --轻货优先  \nKING ABDULLAH PORT--**8300 /40HQ ALLIN**--VIA SOKHNA--轻货优先  \n  \n**印巴**  \n**船名：XIN TIAN JIN/111W—11 月 3 日—FME—蛇口—PKL W/MAA 直达**  \nCHENNAI—**1850/20GP INCL CIC**—FME—DIR  \n  \n----------------------------------------------------------------------------------  \n**PS:免用箱规则如下：**  \n中东 14 天免费，21 天加 USD 100/200   \n印巴 14 天免费，21 天加 USD 100/200   \n红海/非洲 14 天免费，21 天加 USD 50/100",
  "own_text": "@所有人 **【自营UNIFEEDER】****广州南沙NANSHA ****更新 ****红海 ****成本价格！！下一水**  \n华南2026年WEEK 46 价格更新：  \n11 月 3 号至 11 月 9 日(运价已含 LSS)  \n**中东**  \n**船名：XIA MEN ZE AN 26001--11月14日--SOKHNA/JEDDEH/DJIBOUTI直达**  \nNANSHA  TO  SOKHNA—**4100/6200 **ALLIN—DIR—21DAYS FT  \nNANSHA  TO  JEDDEH—**8400/40HQ** ALLIN—DIR—21DAYS FT  \nNANSHA  TO  DJIBOUTI—**4700/7200** ALLIN—DIR—21DAYS FT  \nNANSHA  TO  AQABA—**4600/6700** ALLIN—VIA SOKHNA—21DAYS FT   \nNANSHA  TO  PORT SUDAN—**6300/10400** ALLIN ---VIA SOKHNA—21DAYS FT  \nDG单票确认  \n----------------------------------------------------------------------------------  \n**PS:免用箱规则看价格后面！**",
  "quoted_text": "@所有人 **【自营UNIFEEDER】** **更新****红海&东印****成本价格！！**  \n华南2026年WEEK 45 价格更新：  \n11 月 3 号至 11 月 9 日(运价已含 LSS)  \n**中东**  \n**船名：LOA PEACE/0003W—11 月 8 日—南沙&蛇口—SOK 直达**  \nSOKHNA—**5900/40HQ ALLIN**--DIR --轻货优先  \nJEDDAH(SCT) --**8300/40HQ ALLIN** --VIA SOKHNA --轻货优先  \nKING ABDULLAH PORT--**8300 /40HQ ALLIN**--VIA SOKHNA--轻货优先  \n  \n**印巴**  \n**船名：XIN TIAN JIN/111W—11 月 3 日—FME—蛇口—PKL W/MAA 直达**  \nCHENNAI—**1850/20GP INCL CIC**—FME—DIR  \n  \n----------------------------------------------------------------------------------  \n**PS:免用箱规则如下：**  \n中东 14 天免费，21 天加 USD 100/200   \n印巴 14 天免费，21 天加 USD 100/200   \n红海/非洲 14 天免费，21 天加 USD 50/100",

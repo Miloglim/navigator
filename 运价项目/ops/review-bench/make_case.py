@@ -109,6 +109,7 @@ def main():
         "group_cid": group.get("cid", args.cid),
         "message_time": data.get("message_time", ""),
         "sender": data.get("sender", ""),
+        "group_profile": (group.get("profile") or {}),
         "text": data.get("text", ""),
         "own_text": data.get("own_text", ""),
         "quoted_text": data.get("quoted_text", ""),
@@ -120,15 +121,16 @@ def main():
 
     extract = stage_result(con, run_id, "extract")
     if extract:
-        (case_dir / "baseline.json").write_text(json.dumps(extract, ensure_ascii=False, indent=1), encoding="utf-8")
+        (case_dir / "extract.json").write_text(json.dumps(extract, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    has_truth = (case_dir / "expected.json").exists() or (case_dir / "assertions.json").exists()
     meta = {"run_id": run_id, "run_created": created, "source": "control.sqlite3",
-            "status": "needs_expected" if not (case_dir / "expected.json").exists() else "ready",
+            "status": "ready" if has_truth else "needs_truth",
             "images_missing": bool(input_doc["media_ids"]) and not images,
-            "note": "baseline.json 是当时引擎的产出，不等于正确结论；expected.json 必须由人工结论写入。"}
+            "note": "extract.json 只是抽取阶段快照（去重、合并、价格分类发生在之后的阶段），不等于最终产品集，也不等于正确结论；验收用的 actual.json 必须由最终产品集导出。"}
     (case_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    print("已生成：%s（图 %d 张，基线 %s）" % (case_dir, len(images), "有" if extract else "无"))
+    print("已生成：%s（图 %d 张，抽取快照 %s）" % (case_dir, len(images), "有" if extract else "无"))
     if meta["images_missing"]:
         print("警告：该消息有图片，但本地留档里没有可用图（0 字节或已清理），需在生产机重新取图后才能跑视觉用例。")
     return 0

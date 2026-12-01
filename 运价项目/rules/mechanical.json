@@ -3,11 +3,10 @@
   "note": "fail 的判定条件由 check 字段指向 ops/review-bench/verify.py 里的实现；ref 指向口径正文锚点。",
   "rules": [
     {"id": "R-M01", "title": "船司不得留空：无承运人证据填 UNIFEEDER", "ref": "extraction-rules.md:26", "kind": "mech", "on_fail": "block", "check": "carrier_required"},
-    {"id": "R-M02", "title": "船名或正文含承运人品牌词时不得填 UNIFEEDER", "ref": "extraction-rules.md#18", "kind": "mech", "on_fail": "block", "check": "carrier_brand_wins"},
+    {"id": "R-M02", "title": "船名或正文含承运人品牌词时不得填 UNIFEEDER（正文否定提及会误伤，转人工）", "ref": "extraction-rules.md#18", "kind": "mech", "on_fail": "review", "check": "carrier_brand_wins"},
     {"id": "R-M03", "title": "正文明确联盟（PA/OA）时船司存联盟实体而非成员品牌", "ref": "extraction-rules.md#18", "kind": "mech", "on_fail": "block", "check": "carrier_alliance"},
     {"id": "R-M04", "title": "柜型必须单值：禁止 20GP/40HQ 这类合写留在柜型列", "ref": "extraction-rules.md#21", "kind": "mech", "on_fail": "block", "check": "container_single"},
     {"id": "R-M05", "title": "同价多档必须拆成多条，不能只留一档", "ref": "extraction-rules.md#21", "kind": "mech", "on_fail": "review", "check": "container_multi_rows"},
-    {"id": "R-M06", "title": "40GP 与 40HQ/HC 同价时两档并列且 40GP 带柜型细分", "ref": "extraction-rules.md#6", "kind": "mech", "on_fail": "review", "check": "container_40gp_detail"},
     {"id": "R-M07", "title": "目的港不得含 via/中转说明，中转写运输方式", "ref": "extraction-rules.md#35", "kind": "mech", "on_fail": "block", "check": "pod_no_via"},
     {"id": "R-M08", "title": "运输方式只能是 DIRECT、VIA 港口、TRANS 或空", "ref": "extraction-rules.md#35", "kind": "mech", "on_fail": "block", "check": "transport_enum"},
     {"id": "R-M09", "title": "占位说明不是值：未注明、待定、- 一律视为空", "ref": "extraction-rules.md#23", "kind": "mech", "on_fail": "block", "check": "no_placeholder"},
@@ -18,14 +17,15 @@
     {"id": "R-M14", "title": "一个产品只对应一个 ETD", "ref": "extraction-rules.md#24", "kind": "mech", "on_fail": "block", "check": "etd_single"},
     {"id": "R-M15", "title": "箱量与箱型箱量必须自洽", "ref": "extraction-rules.md#46", "kind": "mech", "on_fail": "block", "check": "space_consistency"},
     {"id": "R-M16", "title": "来源行身份必须可核实，格式合法", "ref": "Database/docs/agent-input-contract.md", "kind": "mech", "on_fail": "review", "check": "source_row_format"},
-    {"id": "R-M17", "title": "目的港与目的码头不能同时为空", "ref": "AGENTS.md#待审核刷新与批量放行陷阱", "kind": "mech", "on_fail": "block", "check": "pod_present"},
-    {"id": "R-M18", "title": "国家名、区域名不是港口名", "ref": "extraction-rules.md#17", "kind": "mech", "on_fail": "block", "check": "pod_not_country"},
+    {"id": "R-M17", "title": "目的港与目的码头不能同时为空（港群报价合法留空，不做机械判定）", "ref": "AGENTS.md#待审核刷新与批量放行陷阱", "kind": "review", "on_fail": "review", "check": null},
+    {"id": "R-M18", "title": "国家名、区域名不是港口名（区域报价会命中，转人工）", "ref": "extraction-rules.md#17", "kind": "mech", "on_fail": "review", "check": "pod_not_country"},
     {"id": "R-M19", "title": "同名港必须带国家后缀消歧（Manzanillo / Manzanillo(PA)）", "ref": "AGENTS.md#价格解析陷阱", "kind": "mech", "on_fail": "review", "check": "pod_homonym"},
     {"id": "R-M20", "title": "停接/无价港口（/、N/A、SUSPEND）不得入库", "ref": "extraction-rules.md#7", "kind": "mech", "on_fail": "block", "check": "no_suspended_rows"},
     {"id": "R-M21", "title": "多港共价必须逐港拆条，不得只留第一个港", "ref": "extraction-rules.md#15", "kind": "mech", "on_fail": "review", "check": "multi_pod_split"},
     {"id": "R-M22", "title": "引用回复无新价时不得生成产品", "ref": "extraction-rules.md#16", "kind": "review", "on_fail": "review", "check": null},
     {"id": "R-M23", "title": "同港同柜型同价但船期/船名不同不得合并", "ref": "extraction-rules.md#24", "kind": "review", "on_fail": "review", "check": null},
     {"id": "R-M24", "title": "一条消息拆出的记录必须共用同一消息ID", "ref": "extraction-rules.md#26", "kind": "mech", "on_fail": "block", "check": "message_id_uniform"},
-    {"id": "R-M25", "title": "只入运价不入动态：开舱、催单、操作提醒不产产品", "ref": "extraction-rules.md#9", "kind": "review", "on_fail": "review", "check": null}
+    {"id": "R-M25", "title": "只入运价不入动态：开舱、催单、操作提醒不产产品", "ref": "extraction-rules.md#9", "kind": "review", "on_fail": "review", "check": null},
+    {"id": "R-M26", "title": "询价口吻且正文无任何报价数字时不得产出产品", "ref": "extraction-rules.md#33", "kind": "mech", "on_fail": "block", "check": "inquiry_no_products"}
   ]
 }

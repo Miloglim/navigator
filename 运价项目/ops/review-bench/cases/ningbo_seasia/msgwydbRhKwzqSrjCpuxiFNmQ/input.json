@@ -5,6 +5,32 @@
  "group_cid": "ciduMjHNFz3Kv8WdaVL15URuQ==",
  "message_time": "2026-11-27 10:25:47",
  "sender": "章姮DORA",
+ "group_profile": {
+  "carriers": [
+   "SNL",
+   "CNC",
+   "HMM",
+   "MCC",
+   "SITC",
+   "CPS",
+   "WHL"
+  ],
+  "routes": [
+   "菲律宾",
+   "孟加拉"
+  ],
+  "senders": {
+   "陈芳芳": "宁波至马尼拉、吉大港周度报价和船期",
+   "车姣  Cherry-13216604815车姣": "东南亚附加费与船司通知"
+  },
+  "templates": [
+   "rate_text",
+   "price_table",
+   "notice"
+  ],
+  "image_expect": "price_table",
+  "forwards_to": []
+ },
  "text": "捡漏王来了[爆竹][图片消息](mediaId=@lQLPJxa3KFB7KW1nzQWHsMDj3wn1cAdbCthS7vO3GwA)**开港 保舱**  **林查班**现成  ** 1450/40HQ 外配成本  **锦江仓位 FT14+7",
  "own_text": "捡漏王来了[爆竹][图片消息](mediaId=@lQLPJxa3KFB7KW1nzQWHsMDj3wn1cAdbCthS7vO3GwA)**开港 保舱**  **林查班**现成  ** 1450/40HQ 外配成本  **锦江仓位 FT14+7",
  "quoted_text": "",

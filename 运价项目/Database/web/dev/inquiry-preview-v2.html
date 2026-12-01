@@ -1,0 +1,142 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>内询单样式复刻</title>
+<style>
+/* 以下规则取自 work.yqn.com/62001 生产包 main.css（原文数值，未改） */
+body{margin:0;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:rgba(0,0,0,.85);}
+.freight-query-main-list-pages{padding:16px 24px;}
+.fq-title{font-size:14px;font-weight:600;letter-spacing:0;margin-bottom:12px;}
+.fq-title .sep{color:#999;margin:0 6px;font-weight:400;}
+.fq-title .link{color:#0081ff;font-size:12px;font-weight:400;margin-left:8px;cursor:pointer;}
+.alert-message{background:#e6f7ff;border:1px solid #91d5ff;border-radius:2px;color:rgba(0,0,0,.65);font-size:12px;line-height:20px;margin-bottom:12px;padding:6px 10px;}
+.common-table{margin-top:8px;}
+.common-table .list-title{background:#dcdcdc;display:flex;padding:9px 20px 8px;}
+.common-table .list-title div{font-size:12px;color:rgba(0,0,0,.85);}
+.common-table .list-title div:last-child{flex:1;margin-right:15px;text-align:left;}
+.common-table .list-item{margin-bottom:4px;}
+.list-item{display:flex;justify-content:space-between;padding:4px 8px 3px;}
+.parent-item{border:1px solid #dcdcdc;display:flex;flex-direction:column;padding:8px 20px;position:relative;}
+.td-list{align-items:center;display:flex;padding-bottom:8px;width:100%;}
+.td{box-sizing:border-box;padding-right:8px;min-width:0;}
+.list-carrier-name{font-weight:600;margin:4px 0 0;}
+.fixed-carrier-tag-list{font-size:12px;line-height:12px;position:absolute;left:0;top:0;border-radius:0 0 5px 0;overflow:hidden;}
+.fixed-carrier-tag-list .product-type{display:inline-block;background:#ffeacc;color:#c70;padding:3px 4px;}
+.fixed-carrier-tag-list .recommend-tag{background:#ffd3cc;color:#cc2f00;padding:3px 4px;}
+.list-from-to-terminal p{margin:0;font-weight:600;line-height:17px;}
+.list-schedules-transit-day{font-size:12px;line-height:17px;}
+.list-schedules-transit-day p{margin:0 0 8px;word-break:break-all;}
+.valid-date{font-weight:600;font-size:12px;line-height:17px;}
+.valid-date p{margin:0;}
+.list-container-price p{line-height:17px;margin:0;}
+.list-container-price p:first-child{color:#ff4800;font-size:16px;font-weight:600;margin-bottom:8px;word-break:break-all;}
+.list-container-price .currency{color:#999;font-size:12px;}
+.bargains-list-operation{align-items:flex-start;display:flex;justify-content:space-between;width:100%;gap:12px;}
+.operation-left{display:flex;flex:1 1 auto;flex-wrap:wrap;gap:2px 10px;min-width:0;justify-content:flex-end;text-align:right;}
+.operation-right{flex:0 0 auto;}
+.operation-left a{font-size:12px;white-space:nowrap;color:#0081ff;text-decoration:none;line-height:18px;}
+.operation-right{margin-left:12px;}
+.btn{display:inline-block;background:#0081ff;border:1px solid #0081ff;border-radius:2px;color:#fff;font-size:12px;line-height:22px;padding:0 10px;cursor:pointer;white-space:nowrap;flex:none;}
+.c-c-p-get-sub-list{margin-top:-4px;}
+.ant-tabs-bar{border:none;display:flex;margin:0;padding-top:6px;}
+.ant-tabs-tab{background:#fafafa;border:1px solid #dcdcdc;border-radius:4px 4px 0 0;height:40px;line-height:38px;margin:0 2px 0 0;padding:0 16px;font-size:13px;color:rgba(0,0,0,.65);}
+.ant-tabs-tab-active{background:#fff;border-bottom:1px solid #fff;color:#0081ff;}
+.child-list-content{border:1px solid #dcdcdc;border-top:none;padding:8px 20px 10px;}
+.sub-table{width:100%;border-collapse:collapse;table-layout:fixed;}
+.sub-table th{font-size:12px;font-weight:500;color:rgba(0,0,0,.85);text-align:left;padding:6px 4px;border-bottom:1px solid #dcdcdc;}
+.sub-table td{font-size:12px;vertical-align:top;padding:8px 4px;border-bottom:1px solid #f0f0f0;}
+.sub-table .list-container-price p:first-child{font-size:14px;margin-bottom:2px;}
+.open-update-date-box .update-time{color:#333;}
+.bargains-into-list-operation{display:flex;justify-content:space-between;align-items:flex-start;}
+.bargains-into-list-operation .btn-col-2{display:flex;flex-wrap:wrap;gap:2px 10px;}
+.bargains-into-list-operation .btn-col-2 a{font-size:12px;color:#0081ff;text-decoration:none;white-space:nowrap;}
+.row-flag{display:inline-block;background:#fa8c16;color:#fff;font-size:11px;padding:1px 5px;border-radius:2px;}
+</style></head><body>
+<div class="freight-query-main-list-pages">
+  <div class="fq-title">QINGDAO · CHINA <span class="sep">—</span> CALLAO · PERU <span class="link">查看航管</span></div>
+  <div class="alert-message">【预计开船日】来源于，口岸航管维护的班期数据。一期已支持匹配于该航管维护的班期数据，其他口岸请完成班期数据维护更新后，请口岸航管邮件至刘雅倩申请开通班期数据匹配。</div>
+  <div class="common-table freight-query-main-table">
+    <div class="list-title">
+      <div style="width:96px">承运人</div>
+      <div style="width:100px">起运/目的</div>
+      <div style="width:102px">船期</div>
+      <div style="width:100px">有效期</div>
+      <div style="width:100px">预计开船日</div>
+      <div style="width:80px">20GP</div>
+      <div style="width:80px">40GP</div>
+      <div style="width:80px">40HQ</div>
+      <div style="width:80px">40NOR</div>
+      <div style="width:80px">45HQ</div>
+      <div style="width:60px">价格负责人</div>
+      <div style="flex:1;text-align:left">操作</div>
+    </div>
+    <div class="list-item">
+      <div class="parent-item" style="width:100%">
+        <div class="td-list">
+          <div class="td" style="width:96px">
+            <div class="fixed-carrier-tag-list"><span class="product-type">保价</span></div>
+            <p class="list-carrier-name">CMA</p>
+          </div>
+          <div class="td" style="width:100px">
+            <div class="list-from-to-terminal"><div><p>QINGDAO</p><p>CALLAO</p></div></div>
+          </div>
+          <div class="td" style="width:102px">
+            <div class="list-schedules-transit-day"><div>53 天/周四直达</div><div>共1个船期</div></div>
+          </div>
+          <div class="td" style="width:100px">
+            <div class="valid-date"><p>起 11-19</p><p>止 11-30</p></div>
+          </div>
+          <div class="td" style="width:100px">-</div>
+          <div class="td" style="width:80px"><div class="list-container-price"><p>4769</p><p class="currency">USD</p></div></div>
+          <div class="td" style="width:80px"><div class="list-container-price"><p>5069</p><p class="currency">USD</p></div></div>
+          <div class="td" style="width:80px"><div class="list-container-price"><p>5069</p><p class="currency">USD</p></div></div>
+          <div class="td" style="width:80px"><div class="list-container-price"><p>3969</p><p class="currency">USD</p></div></div>
+          <div class="td" style="width:80px">-</div>
+          <div class="td" style="width:60px">经济舱</div>
+          <div class="td" style="flex:1">
+            <div class="bargains-list-operation">
+              <div class="operation-left">
+                <a href="#">附加费</a><a href="#">订舱指南</a><a href="#">截单要求</a>
+                <a href="#">运费备注</a><a href="#">运价趋势</a><a href="#">订阅价格更新提醒</a><a href="#">Freetime</a>
+              </div>
+              <div class="operation-right"><span class="btn">详情</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="list-item">
+      <div class="parent-item" style="width:100%">
+        <div class="c-c-p-get-sub-list">
+          <div class="ant-tabs-bar">
+            <div class="ant-tabs-tab ant-tabs-tab-active">现舱</div>
+            <div class="ant-tabs-tab">供应商商品</div>
+          </div>
+          <div class="child-list-content">
+            <table class="sub-table">
+              <thead><tr>
+                <th style="width:96px">更新</th><th style="width:202px">船期</th><th style="width:100px">有效期</th>
+                <th style="width:100px">预计开船日</th><th style="width:80px">20GP</th><th style="width:80px">40GP</th>
+                <th style="width:80px">40HQ</th><th style="width:80px">40NOR</th><th style="width:80px">45HQ</th>
+                <th style="width:60px">价格负责人</th><th>操作</th>
+              </tr></thead>
+              <tbody>
+                <tr>
+                  <td><div class="open-update-date-box"><div class="update-time">11-28 09:20</div><div>更新</div></div></td>
+                  <td><div class="list-schedules-transit-day"><div>最快53 天/ 周四/ 直达</div><div>共1个船期</div></div></td>
+                  <td><div class="valid-date"><p>起 11-19</p><p>止 11-30</p></div></td>
+                  <td>-</td>
+                  <td><div class="list-container-price"><p>4769</p><p class="currency">USD</p></div></td>
+                  <td><div class="list-container-price"><p>5069</p><p class="currency">USD</p></div></td>
+                  <td><div class="list-container-price"><p>5069</p><p class="currency">USD</p></div></td>
+                  <td><div class="list-container-price"><p>3969</p><p class="currency">USD</p></div></td>
+                  <td>-</td>
+                  <td>经济舱</td>
+                  <td><div class="bargains-into-list-operation"><div class="btn-col-1"><span class="btn">报价&amp;订舱</span></div><div class="btn-col-2"><a href="#">运费备注</a><a href="#">附加费</a><a href="#">ALLIN计算</a><a href="#">Freetime</a></div></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>

@@ -321,7 +321,7 @@
 #view-sales .ru-route-summary-table .qrow:last-child > td { border-bottom:0; }
 #view-sales .ru-route-summary-table .qrow > td:first-child { font:700 12px/1.35 var(--font-body); }
 #view-sales .ru-route-summary-table .badge-type { display:inline-flex; min-height:20px; align-items:center; padding:0 7px; border:1px solid #dce5ec; border-radius:5px; background:#fff; color:#42586b; font:700 10px/1 var(--font-mono); }
-#view-sales .ru-route-summary-table .qrow > td.price { color:#d97706; font:700 14px/1.25 var(--font-mono); font-variant-numeric:tabular-nums; }
+#view-sales .ru-route-summary-table .qrow > td.price { color:var(--price-red); font:700 14px/1.25 var(--font-mono); font-variant-numeric:tabular-nums; }
 .ru-route-summary-table.is-mobile { display:none; }
 #view-sales .ru-route-summary-table.is-desktop th:first-child { width:18% !important; text-align:left; }
 #view-sales .ru-route-summary-table.is-desktop th:not(:first-child) { width:calc(82% / var(--ru-summary-columns, 3)) !important; border-left:1px solid #dce7ef; text-align:center; }
@@ -399,7 +399,7 @@
 #view-sales .ru-route-detail-table .sales-rate-actions .sales-disclosure { box-sizing:border-box; height:28px; min-height:28px; font-size:12.5px; }
 .ru-detail-loading { min-height:56px; padding:16px; color:var(--ink-muted); font:500 11px/1.5 var(--font-body); }
 .ru-price-stack { display:inline-grid; justify-items:center; gap:1px; max-width:100%; vertical-align:middle; line-height:1.15; }
-.ru-price-current { max-width:100%; overflow:hidden; color:var(--ink); font:650 14px/1.2 var(--font-mono); text-overflow:ellipsis; white-space:nowrap; }
+.ru-price-current { max-width:100%; overflow:hidden; color:var(--price-red); font:650 14px/1.2 var(--font-mono); text-overflow:ellipsis; white-space:nowrap; }
 .ru-price-current.is-down { color:#0f8a5f; }
 .ru-price-current.is-up { color:#c2413b; }
 .ru-price-previous { display:flex; align-items:center; justify-content:center; gap:3px; max-width:100%; overflow:hidden; color:#8a99a6; font:600 8.5px/1.1 var(--font-mono); text-decoration:line-through; text-decoration-thickness:1px; white-space:nowrap; }

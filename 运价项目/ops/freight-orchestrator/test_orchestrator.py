@@ -445,7 +445,9 @@ class Tests(unittest.TestCase):
             self.assertTrue(response["ok"])
             self.assertEqual(response["data"][0]["id"], run)
             with urlopen(base) as r:
-                self.assertIn("运价采集编排器", r.read().decode())
+                # 根路径统一跳转到工作台，避免旧 health 契约把群数显示成 0。
+                self.assertTrue(r.geturl().endswith("/studio"))
+                self.assertIn("Trace Studio", r.read().decode())
             with self.assertRaises(HTTPError):
                 urlopen(Request(base + "/api/runs", headers={"Host": "external.invalid"}))
         finally:

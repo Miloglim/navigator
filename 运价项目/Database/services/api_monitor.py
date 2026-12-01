@@ -32,7 +32,7 @@ def monitor_query(query):
             "failures_only": failures_only}
 
 
-def health_snapshot(database, database_probe_ms, uptime_seconds):
+def health_snapshot(database, database_probe_ms, uptime_seconds, growth_outbox=None):
     connected = bool(database.get("connected"))
     engine = str(database.get("engine") or "unknown")
     return {
@@ -42,4 +42,5 @@ def health_snapshot(database, database_probe_ms, uptime_seconds):
         "database": {"connected": connected, "engine": engine,
                       "probe_ms": max(0, int(database_probe_ms)),
                       "error_type": str(database.get("error_type") or "")[:80]},
+        "growth_outbox": growth_outbox or {},
     }

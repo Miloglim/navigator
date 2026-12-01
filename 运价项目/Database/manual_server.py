@@ -60,6 +60,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime
 from threading import RLock, BoundedSemaphore
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -94,6 +95,7 @@ from core.contracts import (PENDING_REJECT_GROUP_ROUTE, PENDING_SOURCE_VIEW, PEN
                             MONITORING_SUMMARY_ROUTE, RELEASE_DECISION_ROUTE, REVIEW_ISSUES_ROUTE, REVIEW_ISSUES_RESOLVE_ROUTE,
                             SYSTEM_HEALTH_ROUTE, SYSTEM_READINESS_ROUTE)  # noqa: E402
 from core.agent_intake_contracts import AGENT_INTAKE_ROUTE  # noqa: E402
+from core import trace_batch_contracts  # noqa: E402
 from core.settings import DeploymentSettings  # noqa: E402
 from transport.release_routes import build_release_post_routes  # noqa: E402
 from transport.system_routes import build_system_get_routes  # noqa: E402
@@ -103,8 +105,14 @@ from core.contracts import (AUTH_STATUS_ROUTE, LIVENESS_ROUTE, CONTENT_VERSION_R
                             PENDING_PRESERVE_OTHER_SOURCES, PENDING_PRESERVE_EXISTING_SOURCE_ROWS,
                             SALES_GROUP_SUMMARY_ROUTE, SALES_GROUP_VISIT_ROUTE,
                             SALES_GROUP_HISTORY_CLEAR_ROUTE, fail, ok)
-from services.access_policy import (account_identity, browser_write_allowed, request_client_ip,
-                                    scoped_sales_query, secure_transport, session_security_changed)
+from services.access_policy import (account_identity, browser_write_allowed, origin_allowed, parse_networks,
+                                    parse_origins, request_client_ip, scoped_sales_query, secure_transport,
+                                    session_security_changed)
+
+# Explicit public origins replace proxy/peer heuristics; empty keeps the old scheme+Host rule.
+PUBLIC_ORIGINS = parse_origins(os.environ.get("NAVIGATOR_PUBLIC_ORIGINS")
+                               or os.environ.get("NAVIGATOR_PUBLIC_ORIGIN") or "")
+TRUSTED_PROXY_NETWORKS = parse_networks(os.environ.get("NAVIGATOR_TRUSTED_PROXIES"))
 from ops.account_security import LoginLimiter, LoginThrottled
 from core.contracts import AUTH_REQUEST_MAX_BYTES, HTTP_REQUEST_TIMEOUT_SECONDS, HTTP_MAX_ACTIVE_REQUESTS, ROLE_OPERATOR, ROLE_SALES
 from transport.agent_routes import build_agent_post_routes
@@ -120,6 +128,7 @@ from core.contracts import AUTH_REGISTER_ROUTE, AUTH_FORGOT_ROUTE, AUTH_PASSWORD
 from transport.account_routes import build_account_routes, build_profile_routes
 from ops import account_selfservice
 from ops import account_growth
+from ops import growth_outbox
 from core.growth_contracts import (GROWTH_APPROVAL_EVENT, GROWTH_APPROVAL_POINTS,
                                    GROWTH_GROUP_APPROVAL_EVENT,
                                    GROWTH_GROUP_APPROVAL_POINTS,
@@ -137,7 +146,8 @@ from core.notice_contracts import (NOTICES_ROUTE, NOTICE_UNREAD_ROUTE, NOTICE_SA
                                    NOTICE_WEEKLY_IMAGE_PATTERN)
 from core.notification_contracts import NOTIFICATION_GET_ROUTES
 from core.live_update_contracts import LIVE_REVISION_ROUTE
-from core.feedback_contracts import FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE, FEEDBACK_FIELDS
+from core.feedback_contracts import (FEEDBACK_ROUTE, FEEDBACK_DISMISS_ROUTE, FEEDBACK_FIELDS,
+                                     PUBLISHED_ITEM_DELETE_ROUTE)
 from core.notification_contracts import ITEM_FEEDBACK_NOTIFICATION_KIND
 from ops import item_feedback
 from ops import notifications
@@ -185,6 +195,7 @@ from transport.partner_api_routes import build_partner_credential_routes
 
 CFG: Dict[str, Any] = {"db": "", "token": "", "backend": "sqlite", "postgres_env_file": "", "center_auth_url": "", "agent_api_token": "", "dev_mode": False}
 AGENT_BEARER_POST_ROUTES = frozenset({
+    trace_batch_contracts.TRACE_BATCH_ROUTE,
     AGENT_INTAKE_ROUTE, AGENT_MASTER_ENSURE_ROUTE, AGENT_PENDING_REPAIR_ROUTE,
     AGENT_PENDING_SUPPRESS_ROUTE, REVIEW_ISSUES_ROUTE,
     AGENT_REVIEW_ISSUES_SETTLE_ROUTE, AGENT_REVIEW_ISSUES_NOISE_ROUTE, "/api/validate", "/api/pending",
@@ -256,6 +267,16 @@ FONT_ASSETS = frozenset({
     "ibm-plex-mono-latin-ext-600-normal.woff2",
 })
 ROLE_VIEW_ASSETS = frozenset({"ops.html", "config.html", "account.html", "monitor.html"})
+STATIC_ASSET_FILES = frozenset({
+    "account-admin.js", "account-admin.css", "admin-terminal.js", "admin-terminal.css",
+    "monitor.js", "monitor.css", "batch-import.js", "tutorials.js", "tutorials.css",
+    "route-updates.js", "route-updates.css", "sales-query-tips.css",
+    "notices.js", "notices.css", "notice-icons.svg",
+})
+FAVICON_ASSETS = {
+    "favicon.svg": "image/svg+xml", "favicon-32.png": "image/png",
+    "favicon.ico": "image/x-icon",
+}
 CENTER_AUTH_CACHED_READ_ROUTES = frozenset({
     AUTH_STATUS_ROUTE, "/api/bootstrap", "/api/master", "/api/stats", CONTENT_VERSION_ROUTE,
     "/api/rates", "/api/space", "/api/rates_grouped", "/api/space_grouped",
@@ -526,10 +547,7 @@ def auth_login(body: Dict[str, Any], client_ip: str) -> tuple[Dict[str, Any], st
             with CENTER_SESSION_LOCK:
                 CENTER_SESSION_TOKENS[sid] = center["token"]
             if not must_change_password:
-                try:
-                    account_growth.sync_center(c, CFG["center_auth_url"], center["token"], row["user_id"])
-                except Exception as error:  # noqa: BLE001 - login remains valid and outbox stays pending
-                    log("WARN", f"登录后中心经验同步待重试 user={row['user_id']}: {error}")
+                schedule_growth_sync(center["token"], row["user_id"])
             local = dict(row)
             local["role"] = assigned_role
             local["display_name"] = center_identity.get("displayName") or row["display_name"] or row["name"]
@@ -1007,6 +1025,24 @@ def act_feedback_dismiss(body: Dict[str, Any]) -> Dict[str, Any]:
                                        body.get("_actor_id"), body.get("_role"), manualdb.now_cn())
         log("INFO", f"条目反馈处理 submission_id={result['submission_id']} status={result['status']}")
         return ok(result)
+    finally:
+        c.close()
+
+
+def act_published_item_delete(body: Dict[str, Any]) -> Dict[str, Any]:
+    kind = _kind(body)
+    entry_id = str(body.get("entry_id") or "").strip()
+    content_key = str(body.get("content_key") or "").strip()
+    if not entry_id or not content_key:
+        raise ValueError("entry_id and content_key required")
+    c = conn()
+    try:
+        result = manualdb.delete_published_quote(c, kind, entry_id, content_key, manualdb.now_cn())
+        if result.get("ok"):
+            clear_dashboard_cache()
+            log("WARN", f"销售条目物理删除 kind={kind} entry_id={entry_id} "
+                        f"rows={result.get('deleted')} actor={body.get('_actor') or 'unknown'}")
+        return result
     finally:
         c.close()
 
@@ -1980,7 +2016,81 @@ def act_pending_regroup(body: Dict[str, Any]) -> Dict[str, Any]:
         c.close()
 
 
+BULK_APPROVAL_JOBS: Dict[str, Dict[str, Any]] = {}
+BULK_APPROVAL_LOCK = RLock()
+BULK_APPROVAL_JOB_TTL_SECONDS = 600
+
+
+def _bulk_job_prune(now: float) -> None:
+    for job_id, job in list(BULK_APPROVAL_JOBS.items()):
+        if now - job.get("started", now) > BULK_APPROVAL_JOB_TTL_SECONDS:
+            BULK_APPROVAL_JOBS.pop(job_id, None)
+
+
+def start_bulk_approval_job(body: Dict[str, Any]) -> Dict[str, Any]:
+    """Run bulk release in a worker thread and report real per-group progress."""
+    with BULK_APPROVAL_LOCK:
+        _bulk_job_prune(time.monotonic())
+        for job_id, job in BULK_APPROVAL_JOBS.items():
+            if job.get("status") == "running":
+                return {"ok": True, "job_id": job_id, "reused": True,
+                        "progress": {"done": job.get("done", 0), "total": job.get("total", 0)}}
+        job_id = "bulk_" + uuid.uuid4().hex[:16]
+        BULK_APPROVAL_JOBS[job_id] = {"status": "running", "done": 0, "total": 0,
+                                      "started": time.monotonic(), "result": None, "error": ""}
+    kind = str(body.get("kind") or "")
+    reviewed_by = str(body.get("_actor") or body.get("reviewed_by") or "")
+    viewer = body.get("_scope_viewer") or ""
+
+    def worker() -> None:
+        connection = conn()
+        try:
+            def on_progress(done: int, total: int) -> None:
+                with BULK_APPROVAL_LOCK:
+                    job = BULK_APPROVAL_JOBS.get(job_id)
+                    if job is not None:
+                        job["done"], job["total"] = done, total
+
+            res = manualdb.approve_all_pending(connection, manualdb.get_master(connection),
+                                               kind, reviewed_by, viewer=viewer,
+                                               on_progress=on_progress)
+            with BULK_APPROVAL_LOCK:
+                job = BULK_APPROVAL_JOBS.get(job_id)
+                if job is not None:
+                    job["status"] = "done"
+                    job["done"] = job.get("total") or job.get("done", 0)
+                    job["result"] = res
+            clear_dashboard_cache()
+        except Exception as error:  # noqa: BLE001 - 线程内错误要回传给前端
+            log("ERROR", f"一键放行任务 {job_id} 失败: {error}")
+            with BULK_APPROVAL_LOCK:
+                job = BULK_APPROVAL_JOBS.get(job_id)
+                if job is not None:
+                    job["status"] = "failed"
+                    job["error"] = str(error)
+        finally:
+            connection.close()
+
+    threading.Thread(target=worker, name="bulk-approval", daemon=True).start()
+    return {"ok": True, "job_id": job_id, "progress": {"done": 0, "total": 0}}
+
+
+def act_pending_approve_all_progress(q: Dict[str, str]) -> Dict[str, Any]:
+    job_id = str(q.get("id") or "").strip()
+    with BULK_APPROVAL_LOCK:
+        job = BULK_APPROVAL_JOBS.get(job_id)
+        if job is None:
+            return {"ok": False, "error": "任务不存在或已过期"}
+        payload = {"ok": True, "status": job.get("status"), "done": job.get("done", 0),
+                   "total": job.get("total", 0), "error": job.get("error") or ""}
+        if job.get("status") != "running" and job.get("result") is not None:
+            payload["result"] = job["result"]
+        return payload
+
+
 def act_pending_approve_all(body: Dict[str, Any]) -> Dict[str, Any]:
+    if body.get("async"):
+        return start_bulk_approval_job(body)
     c = conn()
     try:
         started = time.monotonic()
@@ -2325,6 +2435,7 @@ QUOTE_SUGGESTION_GET, QUOTE_SUGGESTION_POST = build_quote_suggestion_routes(conn
 GET_ROUTES.update(QUOTE_SUGGESTION_GET)
 ROUTE_UPDATE_GET, ROUTE_UPDATE_POST = build_route_update_routes(conn)
 GET_ROUTES.update(ROUTE_UPDATE_GET)
+GET_ROUTES["/api/pending/approve_all/progress"] = act_pending_approve_all_progress
 def presence_content_version():
     connection = conn()
     try:
@@ -2473,12 +2584,55 @@ GET_ROUTES.update(ACCOUNT_GET)
 PUBLISHER_GET, PUBLISHER_POST = build_publisher_routes(
     act_publisher_accounts, act_publisher_decision)
 GET_ROUTES.update(PUBLISHER_GET)
+TRACE_RUN_SQL = (
+    "INSERT INTO trace_runs (id,trigger_key,lane,mode,created,input,priority,client_id) "
+    "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET trigger_key=excluded.trigger_key,"
+    "lane=excluded.lane,mode=excluded.mode,created=excluded.created,input=excluded.input,"
+    "priority=excluded.priority,client_id=excluded.client_id"
+)
+TRACE_TASK_SQL = (
+    "INSERT INTO trace_tasks (id,run_id,stage,position,status,attempt,generation,result,error,failure_kind,recoveries) "
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET stage=excluded.stage,"
+    "position=excluded.position,status=excluded.status,attempt=excluded.attempt,"
+    "generation=excluded.generation,result=excluded.result,error=excluded.error,"
+    "failure_kind=excluded.failure_kind,recoveries=excluded.recoveries"
+)
+TRACE_EVENT_SQL = (
+    "INSERT INTO trace_events (run_id,seq,at,stage,message,client_id) VALUES (?,?,?,?,?,?) "
+    "ON CONFLICT (run_id,seq) DO UPDATE SET at=excluded.at,stage=excluded.stage,message=excluded.message"
+)
+
+
+def act_trace_batch(body: Dict[str, Any]) -> Dict[str, Any]:
+    batch = trace_batch_contracts.validate(body)
+    c = conn()
+    try:
+        for row in batch["runs"]:
+            c.execute(TRACE_RUN_SQL, (row["id"], row["trigger_key"] or "", row["lane"] or "", row["mode"] or "",
+                                      row["created"] or 0, row["input"] or "", row["priority"] or 0,
+                                      batch["client_id"]))
+        for row in batch["tasks"]:
+            c.execute(TRACE_TASK_SQL, (row["id"], row["run_id"] or "", row["stage"] or "", row["position"] or 0,
+                                       row["status"] or "", row["attempt"] or 0, row["generation"] or 0,
+                                       row["result"], row["error"] or "", row["failure_kind"] or "",
+                                       row["recoveries"] or 0))
+        for row in batch["events"]:
+            c.execute(TRACE_EVENT_SQL, (row["run_id"], row["seq"], row["at"] or 0, row["stage"] or "",
+                                        row["message"] or "", batch["client_id"]))
+        c.commit()
+    finally:
+        c.close()
+    return ok({"runs": len(batch["runs"]), "tasks": len(batch["tasks"]), "events": len(batch["events"])})
+
+
 POST_ROUTES: Dict[str, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+    trace_batch_contracts.TRACE_BATCH_ROUTE: act_trace_batch,
     **PUBLISHER_POST,
     SALES_GROUP_VISIT_ROUTE: act_sales_group_visit,
     SALES_GROUP_HISTORY_CLEAR_ROUTE: act_sales_group_history_clear,
     FEEDBACK_ROUTE: act_feedback_create,
     FEEDBACK_DISMISS_ROUTE: act_feedback_dismiss,
+    PUBLISHED_ITEM_DELETE_ROUTE: act_published_item_delete,
     ACTIVITY_PAGE_OPEN_ROUTE: act_activity_page_open,
     ACTIVITY_QUOTE_USAGE_ROUTE: act_activity_quote_usage,
     ACTIVITY_INTERACTIONS_ROUTE: act_activity_interactions,
@@ -2575,6 +2729,99 @@ class FreightHTTPServer(ThreadingHTTPServer):
     def process_request_thread(self, request, client_address):
         with self.work_slots:
             super().process_request_thread(request, client_address)
+
+
+GROWTH_SYNC_MIN_INTERVAL_SECONDS = 15 * 60
+GROWTH_OUTBOX_WORKER_INTERVAL_SECONDS = 5 * 60
+GROWTH_OUTBOX_WORKER_INITIAL_DELAY_SECONDS = 60
+GROWTH_OUTBOX_ALERT_INTERVAL_SECONDS = 30 * 60
+GROWTH_SYNC_STATE_LOCK = threading.Lock()
+GROWTH_SYNC_STARTED_AT: Dict[str, float] = {}
+GROWTH_OUTBOX_LAST_ALERT_AT = 0.0
+
+
+def schedule_growth_sync(token: str, user_id, force: bool = False) -> bool:
+    """Run the center growth sync off the request thread, at most once per interval."""
+    user_id = str(user_id or "")
+    if not CFG.get("center_auth_url") or not token or not user_id:
+        return False
+    now = time.monotonic()
+    with GROWTH_SYNC_STATE_LOCK:
+        started = GROWTH_SYNC_STARTED_AT.get(user_id)
+        if not force and started is not None and now - started < GROWTH_SYNC_MIN_INTERVAL_SECONDS:
+            return False
+        GROWTH_SYNC_STARTED_AT[user_id] = now
+    threading.Thread(target=run_growth_sync, args=(token, user_id),
+                     name="growth-center-sync", daemon=True).start()
+    return True
+
+
+def run_growth_sync(token: str, user_id: str) -> None:
+    # 中心记账是逐条远程调用，绝不能在请求线程里执行。
+    c = conn()
+    try:
+        account_growth.sync_center(c, CFG["center_auth_url"], token, user_id)
+    except Exception as error:  # noqa: BLE001 - pending local events remain durable
+        log("WARN", f"中心经验同步待重试 user={user_id}: {type(error).__name__}")
+    finally:
+        c.close()
+
+
+def drain_growth_outboxes() -> None:
+    """Background sweep: sync pending outbox rows for users with a live center session."""
+    if not CFG.get("center_auth_url"):
+        return
+    with CENTER_SESSION_LOCK:
+        sessions = [(sid, token) for sid, token in CENTER_SESSION_TOKENS.items() if sid and token]
+    if not sessions:
+        return
+    c = conn()
+    try:
+        snapshot = growth_outbox.stats(c)
+        if snapshot["pending"] <= 0:
+            return
+        pending_users = {str(row[0]) for row in c.execute(
+            "SELECT DISTINCT user_id FROM account_growth_sync_outbox WHERE status='pending'")}
+        now_epoch = int(time.time())
+        for sid, token in sessions:
+            if not sid.isascii():
+                continue
+            token_hash = hashlib.sha256(sid.encode("ascii")).hexdigest()
+            row = c.execute(
+                "SELECT o.user_id FROM auth_sessions s JOIN operators o ON o.name=s.operator_name "
+                "WHERE s.token_hash=? AND s.expires_at>?", (token_hash, now_epoch)).fetchone()
+            if not row or str(row[0]) not in pending_users:
+                continue
+            user_id = str(row[0])
+            with GROWTH_SYNC_STATE_LOCK:
+                started = GROWTH_SYNC_STARTED_AT.get(user_id)
+                now = time.monotonic()
+                if started is not None and now - started < GROWTH_OUTBOX_WORKER_INTERVAL_SECONDS:
+                    continue
+                GROWTH_SYNC_STARTED_AT[user_id] = now
+            try:
+                account_growth.sync_center(c, CFG["center_auth_url"], token, user_id)
+            except Exception as error:  # noqa: BLE001 - next sweep retries
+                log("WARN", f"后台积分同步失败 user={user_id}: {type(error).__name__}")
+        global GROWTH_OUTBOX_LAST_ALERT_AT
+        alert_messages = growth_outbox.alerts(growth_outbox.stats(c))
+        now = time.monotonic()
+        if alert_messages and now - GROWTH_OUTBOX_LAST_ALERT_AT >= GROWTH_OUTBOX_ALERT_INTERVAL_SECONDS:
+            GROWTH_OUTBOX_LAST_ALERT_AT = now
+            for message in alert_messages:
+                log("WARN", f"积分同步积压：{message}")
+    finally:
+        c.close()
+
+
+def growth_outbox_worker() -> None:
+    threading.Event().wait(GROWTH_OUTBOX_WORKER_INITIAL_DELAY_SECONDS)
+    while True:
+        try:
+            drain_growth_outboxes()
+        except Exception as error:  # noqa: BLE001 - one bad sweep must not stop the worker
+            log("WARN", f"积分后台同步巡检失败：{type(error).__name__}")
+        threading.Event().wait(GROWTH_OUTBOX_WORKER_INTERVAL_SECONDS)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2778,16 +3025,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def _sync_growth_center(self, session: Dict[str, Any]) -> None:
-        token = self._center_token()
-        if not CFG.get("center_auth_url") or not token:
-            return
-        c = conn()
-        try:
-            account_growth.sync_center(c, CFG["center_auth_url"], token, session["user_id"])
-        except Exception as error:  # noqa: BLE001 - pending local events remain durable
-            log("WARN", f"中心经验同步待重试 user={session.get('user_id', '')}: {error}")
-        finally:
-            c.close()
+        schedule_growth_sync(self._center_token(), session.get("user_id"))
 
     def _session(self, cache_auth: bool = False) -> Dict[str, Any] | None:
         sid = self._session_id()
@@ -2926,6 +3164,7 @@ class Handler(BaseHTTPRequestHandler):
             peer=self.client_address[0],
             forwarded_proto=self.headers.get("X-Forwarded-Proto", ""),
             trusted_proxy_https=os.environ.get("NAVIGATOR_TRUSTED_PROXY_HTTPS") == "1",
+            trusted_networks=TRUSTED_PROXY_NETWORKS,
         )
 
     def _client_ip(self):
@@ -3055,26 +3294,27 @@ class Handler(BaseHTTPRequestHandler):
             if p in ("/", "/index.html"):
                 return self._send(200, (HERE / "web" / "index.html").read_bytes(),
                                   "text/html; charset=utf-8")
+            if p in ("/favicon.svg", "/favicon-32.png", "/favicon.ico"):
+                name = p.rsplit("/", 1)[1]
+                return self._send_file(HERE / "web" / name, FAVICON_ASSETS[name],
+                                       {"Cache-Control": "public, max-age=86400"})
             if p.startswith('/assets/views/'):
                 name = p.removeprefix('/assets/views/')
                 if name not in ROLE_VIEW_ASSETS:
                     return self._json(404, fail('view not found', 'not_found'))
                 return self._send(200, (HERE / 'web' / 'views' / name).read_bytes(),
                                   'text/html; charset=utf-8')
-            if p in ('/assets/tutorials.js','/assets/tutorials.css',
-                     '/assets/route-updates.js','/assets/route-updates.css','/assets/sales-query-tips.css'):
-                asset = HERE / 'web' / p.rsplit('/',1)[-1]
-                return self._send(200,asset.read_bytes(),'application/javascript; charset=utf-8' if p.endswith('.js') else 'text/css; charset=utf-8')
-            if p in ('/assets/admin-terminal.js', '/assets/admin-terminal.css'):
-                asset = HERE / 'web' / p.rsplit('/', 1)[-1]
-                return self._send(200, asset.read_bytes(),
-                                  'application/javascript; charset=utf-8' if p.endswith('.js') else 'text/css; charset=utf-8')
-            if p in ('/assets/notices.js', '/assets/notices.css', '/assets/notice-icons.svg'):
-                name = p.rsplit('/', 1)[1]
-                mime = 'image/svg+xml' if name.endswith('.svg') else 'text/javascript' if name.endswith('.js') else 'text/css'
-                return self._send(200, (HERE / 'web' / name).read_bytes(), mime + '; charset=utf-8')
+            if p.startswith('/assets/') and p.count('/') == 2:
+                name = p.removeprefix('/assets/')
+                if name in STATIC_ASSET_FILES:
+                    mime = ('application/javascript' if name.endswith('.js')
+                            else 'text/css' if name.endswith('.css') else 'image/svg+xml')
+                    return self._send(200, (HERE / 'web' / name).read_bytes(), mime + '; charset=utf-8')
             if p == PARTNER_DOCS_ROUTE:
                 return self._send(200, (HERE / 'web' / 'partner-api-docs.html').read_bytes(),
+                                  'text/html; charset=utf-8')
+            if p == '/dev/inquiry':
+                return self._send(200, (HERE / 'web' / 'dev' / 'inquiry-dev.html').read_bytes(),
                                   'text/html; charset=utf-8')
             if p.startswith(NOTICE_WEEKLY_IMAGE_PREFIX):
                 if not re.fullmatch(NOTICE_WEEKLY_IMAGE_PATTERN, p):
@@ -3220,7 +3460,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, fail("read-only device authorization", "forbidden"))
         auth_routes = {*PROSPECTOR_POST, "/api/auth/login", "/api/auth/logout", ACCOUNT_PROFILE_ROUTE, GROWTH_SEARCH_ROUTE, *ACCOUNT_POST}
         if not browser_write_allowed(self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site"),
-                                     self.headers.get("Host", ""), self._secure_transport()):
+                                     self.headers.get("Host", ""), self._secure_transport(),
+                                     allowed_origins=PUBLIC_ORIGINS):
             return self._json(403, fail("request origin rejected", "origin_rejected"))
         if p not in auth_routes and p != "/api/import" and p not in POST_ROUTES:
             return self._json(404, {"ok": False, "error": "not found"})
@@ -3247,8 +3488,8 @@ class Handler(BaseHTTPRequestHandler):
             if p in PROSPECTOR_POST:
                 account = None
                 if p == PROSPECTOR_AUTHORIZE:
-                    expected_origin = ("https://" if self._secure_transport() else "http://") + self.headers.get("Host", "")
-                    if self.headers.get("Origin") != expected_origin:
+                    if not origin_allowed(self.headers.get("Origin"), host=self.headers.get("Host", ""),
+                                          secure=self._secure_transport(), allowed_origins=PUBLIC_ORIGINS):
                         return self._json(403, fail("same-origin consent required", "origin_rejected"))
                     account = self._session()
                     if not account:
@@ -3571,6 +3812,7 @@ def main() -> None:
     log("INFO", f"写入令牌见 token_manual.txt；数据库后端 {args.backend}")
     threading.Thread(target=prewarm_bootstrap_caches, name="bootstrap-prewarm", daemon=True).start()
     COMPANY_TOKEN_REFRESHER.run_periodically()
+    threading.Thread(target=growth_outbox_worker, name="growth-outbox-worker", daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

@@ -67,24 +67,25 @@ const fs=require('fs');
       S.role='sales';
       applyAccountAccess();
     });
-    assert.equal(await page.locator('#company-rate-company .company-operator-link').getAttribute('href'),'dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=wang-jiaxin');
-    const carrierLink=page.locator('#company-rate-company .company-rate-table .qrow td[data-label="承运人"] .carrier-link');
+    assert.equal(await page.locator('#company-rate-company .cq-owner .company-operator-link').getAttribute('href'),'dingtalk://dingtalkclient/action/sendmsg?dingtalk_id=wang-jiaxin');
+    const carrierLink=page.locator('#company-rate-company .cq-carrier .carrier-link');
     assert.equal(await carrierLink.getAttribute('href'),'https://www.maersk.com/','company carrier code links to its configured website');
     assert.equal(await carrierLink.innerText(),'MAERSK');
     const companyGrid=await page.evaluate(()=>{
-      const table=document.querySelector('#company-rate-company .company-rate-table');
-      const width=cls=>Math.round(table.querySelector('thead th.'+cls).getBoundingClientRect().width);
-      const prices=Array.from(table.querySelectorAll('thead th.company-price-head'),th=>Math.round(th.getBoundingClientRect().width));
-      return {layout:getComputedStyle(table).tableLayout,carrier:width('company-carrier-head'),route:width('company-route-head'),prices,columns:table.querySelectorAll('thead th').length};
+      const header=document.querySelector('#company-rate-company .cq-header');
+      const carrier=document.querySelector('#company-rate-company .cq-carrier');
+      const route=document.querySelector('#company-rate-company .cq-route');
+      const prices=Array.from(document.querySelectorAll('#company-rate-company .cq-card .cq-price-col'),node=>Math.round(node.getBoundingClientRect().width));
+      return {carrier:Math.round(carrier.getBoundingClientRect().width),route:Math.round(route.getBoundingClientRect().width),prices,columns:header.children.length,headerAlign:getComputedStyle(header).textAlign};
     });
-    assert.equal(companyGrid.layout,'fixed','internal inquiry columns keep fixed widths');
-    assert.equal(companyGrid.columns,14,'combined route field removes one redundant column');
-    assert(companyGrid.carrier>=70&&companyGrid.route>=170,'carrier and combined route receive stable readable widths: '+JSON.stringify(companyGrid));
+    assert.equal(companyGrid.columns,11,'one card header keeps only the requested fields');
+    assert.equal(companyGrid.headerAlign,'center','internal inquiry headers stay centered');
+    assert(companyGrid.carrier>=70&&companyGrid.route>=90,'carrier and route receive readable widths: '+JSON.stringify(companyGrid));
     assert.equal(new Set(companyGrid.prices).size,1,'cabinet price columns are evenly distributed');
-    assert((await page.locator('#company-rate-company .company-updated-cell').innerText()).includes('10-09'));
-    assert((await page.locator('#company-rate-company .company-operator-cell').innerText()).includes('王嘉欣'));
-    assert(!(await page.locator('#company-rate-company .company-operator-cell').innerText()).includes('经济舱'),'company branch stays out of the operator cell');
-    const hiddenAncestors=await page.locator('#company-rate-company .sales-disclosure').evaluate(button=>{
+    assert((await page.locator('#company-rate-company .cq-owner').innerText()).includes('王嘉欣'));
+    assert(!(await page.locator('#company-rate-company .cq-owner').innerText()).includes('经济舱'),'company branch stays out of the operator field');
+    await page.locator('#company-rate-company .cq-ops .sales-disclosure').click();
+    const hiddenAncestors=await page.locator('#company-rate-company .cq-sub .sales-disclosure').first().evaluate(button=>{
       const result=[];
       for(let node=button;node;node=node.parentElement){
         if(node.hidden||getComputedStyle(node).display==='none') result.push({id:node.id,tag:node.tagName,hidden:node.hidden,display:getComputedStyle(node).display});
@@ -92,14 +93,12 @@ const fs=require('fs');
       return result;
     });
     assert.deepEqual(hiddenAncestors,[],`browser fixture has hidden ancestors: ${JSON.stringify(hiddenAncestors)}`);
-    await page.locator('#company-rate-company .sales-disclosure').click();
+    await page.locator('#company-rate-company .cq-sub .sales-disclosure').first().click();
     await page.locator('#company-rate-realtime .sales-disclosure').click();
     assert(await page.locator('#company-rate-company .company-detail-header').count()===1);
     assert(await page.locator('#company-rate-company .company-detail-body').count()===1);
     assert(await page.locator('#company-rate-company .company-detail-more').count()===0);
-    assert.equal(await page.locator('#company-rate-company .drow > td').getAttribute('colspan'),
-      String(await page.locator('#company-rate-company .sales-rate-table thead th').count()),'single-container detail spans the full table');
-    assert((await page.locator('#company-rate-company .company-detail-header').innerText()).includes('周一(EF4) · 周四(EL2)'));
+    assert((await page.locator('#company-rate-company .sales-detail-terms-card').innerText()).includes('周一(EF4) · 周四(EL2)'));
     assert((await page.locator('#company-rate-company .company-detail-header').innerText()).includes('10-09'));
     assert((await page.locator('#company-rate-company .company-detail-header').innerText()).includes('王嘉欣'));
     assert(await page.locator('#company-rate-realtime .company-detail-header').count()===1);
@@ -113,10 +112,10 @@ const fs=require('fs');
         const price=table.querySelector('.qrow .realtime-ocean-price');
         const priceRect=price.getBoundingClientRect();
         const priceRange=document.createRange();priceRange.selectNodeContents(price);
-        const company=document.querySelector('#company-rate-company .company-detail');
+        const company=document.querySelector('#company-rate-company .company-inquiry-detail');
         const section=company.querySelector('.company-detail-body');
         const companyRect=company.getBoundingClientRect();
-        const companyRowRect=company.closest('tr').previousElementSibling.getBoundingClientRect();
+        const companyCardRect=company.closest('.cq-card').getBoundingClientRect();
         const checkbox=table.querySelector('.qrow .quote-pick').getBoundingClientRect();
         const row=table.querySelector('.qrow').getBoundingClientRect();
         const columns=Array.from(table.querySelectorAll('thead th'),th=>Math.round(th.getBoundingClientRect().width));
@@ -128,7 +127,7 @@ const fs=require('fs');
           sectionOverflow:section.scrollWidth>section.clientWidth+1,
           companyVisible:section.getBoundingClientRect().width>0,
           companyLeft:companyRect.left,companyRight:companyRect.right,
-          companyRowLeft:companyRowRect.left,companyRowRight:companyRowRect.right,
+          companyCardLeft:companyCardRect.left,companyCardRight:companyCardRect.right,
           columns,
           checkboxOffset:checkbox.left-row.left,
           pageOverflow:document.documentElement.scrollWidth>innerWidth+1
@@ -139,21 +138,23 @@ const fs=require('fs');
       if(width===1440) assert(layout.columns[7]>=Math.max(layout.columns[1],layout.columns[2],layout.columns[3]),`ocean price column loses width to carrier/ports: ${JSON.stringify(layout.columns)}`);
       assert(layout.priceTextRight<=layout.priceRight+2,`ocean price clipped at ${width}px: ${JSON.stringify(layout)}`);
       assert(!layout.companyOverflow&&!layout.sectionOverflow,`company detail overflows at ${width}px: ${JSON.stringify(layout)}`);
-      assert(Math.abs(layout.companyLeft-layout.companyRowLeft)<32 && Math.abs(layout.companyRowRight-layout.companyRight)<32,
-        `company detail does not align with its row at ${width}px: ${JSON.stringify(layout)}`);
+      assert(layout.companyLeft>=layout.companyCardLeft-2&&layout.companyRight<=layout.companyCardRight+2,
+        `company detail escapes its card at ${width}px: ${JSON.stringify(layout)}`);
       if(width<=1024) assert.equal(layout.display,'grid',`live rate rows should stack at ${width}px`);
       if(width<=1180) assert(layout.checkboxOffset<55,`live rate selection drifts from the left edge at ${width}px: ${JSON.stringify(layout)}`);
       if(width===390) assert(!layout.pageOverflow,`page overflows at ${width}px`);
       await page.screenshot({path:`.work/company-layout-${width}.png`,fullPage:true});
       if(width===1440) {
-        await page.locator('#company-rate-company .company-detail').screenshot({path:'.work/company-detail-unified.png'});
+        await page.locator('#company-rate-company .company-inquiry-detail').screenshot({path:'.work/company-detail-unified.png'});
         await page.locator('#company-rate-realtime .company-detail').screenshot({path:'.work/realtime-detail-unified.png'});
       }
     }
     await page.locator('#company-rate-company .company-detail-close').click();
-    assert(await page.locator('#company-rate-company .drow').isHidden(),'header close control collapses the product detail');
-    assert.equal(await page.locator('#company-rate-company .sales-disclosure').getAttribute('aria-expanded'),'false');
-    await page.locator('#company-rate-realtime .company-detail-close').click();
+    assert(await page.locator('#company-rate-company .cq-detail').isHidden(),'header close control collapses the product detail');
+    assert.equal(await page.locator('#company-rate-company [data-company-detail]').first().getAttribute('aria-expanded'),'false');
+    assert.equal(await page.locator('#company-rate-company .cq-ops .sales-disclosure').getAttribute('aria-expanded'),'true','closing an entry detail keeps the main group open');
+    await page.evaluate(()=>document.querySelector('#company-rate-realtime .company-detail-close')?.click());
+    await page.waitForTimeout(50);
     assert(await page.locator('#company-rate-realtime .drow').isHidden(),'online carrier header closes its detail');
     console.log('PASS: company detail and ocean price remain readable at 1440, 1180, 1024 and 390px.');
   } finally {await browser.close();}

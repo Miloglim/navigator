@@ -13,6 +13,7 @@ const context = {
   jsArg: value => JSON.stringify(value).replace(/"/g, '&quot;'),
   displayMinuteTime: value => value,
   isAdminRole: () => false,
+  salesSelectedCtypes: () => [],
   document: {addEventListener() {}, getElementById() { return null; }},
   window: {addEventListener() {}},
   clearTimeout() {},

@@ -5,6 +5,19 @@
  "group_cid": "cidU3K4GSO+bHPhFklCHMnZQw==",
  "message_time": "2026-11-27 11:45:32",
  "sender": "Jessise",
+ "group_profile": {
+  "carriers": [],
+  "routes": [
+   "地西",
+   "黑海"
+  ],
+  "senders": {
+   "杜佳仪 Alby": "地西/黑海 套约与现舱报价（与土耳其/欧洲群同一航管，格式套用共享规范）"
+  },
+  "templates": [],
+  "image_expect": "price_table",
+  "forwards_to": []
+ },
  "text": "Both 20'ft and 40'HC containers\nCommodity: slippers, bags, hats, summer programme\n\nPOL: Xiamen, Fuzhou, Ningbo, Qingdao\nPOD: Rijeka, Croatia\n帮忙看看报价@赵丹丹(赵丹丹) ",
  "own_text": "Both 20'ft and 40'HC containers\nCommodity: slippers, bags, hats, summer programme\n\nPOL: Xiamen, Fuzhou, Ningbo, Qingdao\nPOD: Rijeka, Croatia\n帮忙看看报价@赵丹丹(赵丹丹) ",
  "quoted_text": "",

@@ -96,7 +96,7 @@ async function loadCompanyCredentialStatus() {
   const result=response?await response.json().catch(()=>null):null;
   if(!response?.ok||!result?.ok){
     setCompanyCredentialManagement(false);
-    status.textContent=(result?.error||'只能在服务器本机维护')+'。令牌不会因此丢失；请在服务器本机打开 http://127.0.0.1:8795 后进入“账号管理 → 我的账号”。';
+    status.textContent=(result?.error||'公司查价令牌状态读取失败')+'。令牌不会因此丢失，可稍后重试。';
     return;
   }
   const data=result.data||{};
@@ -104,7 +104,7 @@ async function loadCompanyCredentialStatus() {
   const localManage=data.local_manage!==false;
   setCompanyCredentialManagement(localManage);
   const configuredText=data.configured?'已配置 · 最近更新 '+new Date(data.updated_at).toLocaleString('zh-CN',{hour12:false}):'尚未配置';
-  status.textContent=configuredText+(localManage?'':' · 当前为远程只读；更换 Token 需从服务器本机操作');
+  status.textContent=configuredText+(localManage?'':' · 当前为只读');
   if(data.user_id) $('company-credential-user-id').value=String(data.user_id);
 }
 async function saveCompanyCredentials(event) {

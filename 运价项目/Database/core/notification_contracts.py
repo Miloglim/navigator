@@ -17,7 +17,8 @@ NOTIFICATION_UPDATE_TITLE_LIMIT = 80
 NOTIFICATION_UPDATE_SUMMARY_LIMIT = 1000
 NOTIFICATION_UPDATE_TAG_LIMIT = 24
 NOTIFICATION_ACTIONS = frozenset({'approve', 'reject'})
-NOTIFICATION_SERVER_FIELDS = frozenset({'_actor', '_actor_id', '_actor_display', '_role', '_center_token'})
+NOTIFICATION_SERVER_FIELDS = frozenset({'_actor', '_actor_id', '_actor_display', '_role', '_center_token',
+                                         '_subject_id', '_login_at'})
 NOTICE_PIN_REQUEST_KIND = 'notice_pin_request'
 NOTICE_PIN_RESULT_KIND = 'notice_pin_result'
 PASSWORD_RESET_REQUEST_KIND = 'password_reset_request'

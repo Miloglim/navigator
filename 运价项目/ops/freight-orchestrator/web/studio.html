@@ -151,6 +151,17 @@ function updateQualityMetric(){
 }
 function renderQualityAlertBanner(){
   const alerts=qualityAlerts();const health=state.runtime?.quality_health||{};
+  const stale=state.runtime?.stale_groups||[];
+  if(stale.length){
+    qualityAlertBanner.replaceChildren();
+    const title=document.createElement('b');title.textContent=`群停采告警 ${stale.length}`;
+    const summary=document.createElement('span');
+    summary.textContent=stale.slice(0,3).map(item=>`${item.lane} 已 ${item.hours??'?'} 小时无新批次`).join(' · ');
+    const open=document.createElement('button');open.type='button';open.textContent='查看生产树';
+    open.onclick=()=>document.getElementById('tree')?.scrollIntoView({block:'start',behavior:'smooth'});
+    qualityAlertBanner.append(title,summary,open);qualityAlertBanner.hidden=false;
+    return;
+  }
   if(!alerts.length){qualityAlertBanner.hidden=true;return;}
   const critical=Number(health.critical_count)||alerts.filter(item=>item.severity==='critical').length;
   const first=alerts[0]||{};const stage=STAGE_LABEL[first.stage]||first.stage||'解析链';const label=QUALITY_ALERT_LABELS[first.type]||first.type||'质量问题';
@@ -334,10 +345,16 @@ function groupMessageProgress(counts){
   if(completed&&completed<total)parts.push(`${completed} 完成`);
   return parts.join(' · ');
 }
+function rootGroupKey(root){
+  const lane=String(root?.lane||'');const match=lane.match(/^(?:group|history):(.+)$/);return match?match[1]:(root?.group_slug||root?.title||root?.id||'');
+}
+function distinctGroupCount(roots){
+  return new Set((roots||[]).map(rootGroupKey).filter(Boolean)).size;
+}
 function renderTree(){
   const roots=state.roots.filter(matchesFilter),counts={all:state.roots.length,issues:state.roots.filter(needsReview).length,active:state.roots.filter(root=>ACTIVE.has(root.status)).length,done:state.roots.filter(root=>root.status==='DONE'&&!root.review_needed).length},labels={all:'全部',issues:'需检查',active:'处理中',done:'已完成'};
   document.querySelectorAll('.filter').forEach(button=>{const key=button.dataset.filter;button.innerHTML=`${labels[key]} <span class="filter-count">${counts[key]}</span>`;button.setAttribute('aria-pressed',String(button.classList.contains('active')));});
-  $('tree-count').textContent=`${roots.length} / ${state.roots.length} 个群`;const box=$('tree');box.replaceChildren();
+  $('tree-count').textContent=`${roots.length} / ${state.roots.length} 个轮次 · ${distinctGroupCount(state.roots)} 个群`;const box=$('tree');box.replaceChildren();
   if(!roots.length){box.innerHTML='<div class="empty">当前筛选下没有生产轮次。<small>可切换上方筛选或清空搜索。</small></div>';return;}
   roots.forEach(root=>{
     const reviewRoot=root.review_root;const reviewSelected=Boolean(reviewRoot&&reviewRoot.id===state.selectedRun);const viewRoot=reviewSelected?reviewRoot:root;
@@ -611,7 +628,7 @@ async function loadIndex(force=false){
   if(force||!cached){
     const data=await jsonFetch('/api/trace/roots');state.roots=data.runs||[];state.lastIndexAt=Date.now();
   }
-  $('m-groups').textContent=state.roots.length;
+  $('m-groups').textContent=distinctGroupCount(state.roots);
   updateQualityMetric();
   const params=new URLSearchParams(location.search);const requested=params.get('run');
   if(!state.selectedRoot&&requested){if(!state.roots.length){const url=new URL(location.href);url.searchParams.delete('run');url.searchParams.delete('root');history.replaceState(null,'',url);renderAll();}else await openRun(requested,params.get('root')||requested);}

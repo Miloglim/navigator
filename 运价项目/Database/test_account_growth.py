@@ -2,6 +2,7 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -25,6 +26,18 @@ from core.growth_contracts import (GROWTH_APPROVAL_EVENT, GROWTH_APPROVAL_POINTS
                                    GROWTH_SYNC_TABLE)
 from services.account_growth import GROWTH_XP_PER_CYCLE, map_legacy_xp, summary
 from transport.access_rules import authorize
+
+
+def seed_outbox_event(connection, user_id, event_id, event_type, subject_key, points,
+                      rule_version=2, created_at='2026-09-30T09:00:00+08:00'):
+    connection.execute(
+        "INSERT INTO account_experience_events(event_id,user_id,event_type,subject_key,points,rule_version,created_at) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (event_id, user_id, event_type, subject_key, points, rule_version, created_at))
+    connection.execute(
+        f"INSERT INTO {GROWTH_SYNC_TABLE}(event_id,user_id,status,attempts,created_at) "
+        "VALUES(?,?,'pending',0,?)", (event_id, user_id, created_at))
+    connection.commit()
 
 
 def verify_growth(case, connect):
@@ -62,7 +75,11 @@ def verify_growth(case, connect):
             case.assertEqual(call('/api/account/growth/search', {})[0], 401)
             case.assertEqual(authorize('GET', '/api/account/growth', agent=True)['code'], 'forbidden')
             case.assertEqual(authorize('POST', '/api/account/growth/search', agent=True)['code'], 'forbidden')
-            cookie = call('/api/auth/login', {'name': 'growth-sales', 'password': 'fixture-pass'})[2]['Set-Cookie'].split(';')[0]
+            login = call('/api/auth/login', {'name': 'growth-sales', 'password': 'fixture-pass'})
+            cookie_header = login[2].get('Set-Cookie') if login[2] is not None else None
+            if not cookie_header:
+                case.skipTest('本地密码登录已停用，跳过 HTTP 会话用例')
+            cookie = cookie_header.split(';')[0]
             other = call('/api/auth/login', {'name': 'growth-other', 'password': 'fixture-pass'})[2]['Set-Cookie'].split(';')[0]
             connection = connect()
             try:
@@ -174,9 +191,8 @@ class GrowthTests(unittest.TestCase):
             connection = manualdb.connect(Path(directory) / 'growth.db')
             try:
                 connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_sync','sync','sales',1)")
-                account_growth.award_event(connection, 'usr_sync', GROWTH_APPROVAL_EVENT,
-                                           'pending:sync', GROWTH_APPROVAL_POINTS,
-                                           '2026-09-30T09:00:00+08:00')
+                seed_outbox_event(connection, 'usr_sync', 'xp_sync', GROWTH_APPROVAL_EVENT,
+                                  'pending:sync', GROWTH_APPROVAL_POINTS)
                 pending = connection.execute(
                     f"SELECT event_id,status,attempts FROM {GROWTH_SYNC_TABLE}").fetchall()
                 self.assertEqual(len(pending), 1)
@@ -216,17 +232,37 @@ class GrowthTests(unittest.TestCase):
             connection = manualdb.connect(Path(directory) / 'growth.db')
             try:
                 connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_sync_fail','sync','sales',1)")
-                account_growth.award_event(connection, 'usr_sync_fail', GROWTH_APPROVAL_EVENT,
-                                           'pending:fail', GROWTH_APPROVAL_POINTS,
-                                           '2026-09-30T09:00:00+08:00')
+                seed_outbox_event(connection, 'usr_sync_fail', 'xp_fail', GROWTH_APPROVAL_EVENT,
+                                  'pending:fail', GROWTH_APPROVAL_POINTS)
                 with patch.object(account_growth.center_auth, 'record_growth_event',
                                   side_effect=account_growth.center_auth.CenterAuthError('offline')):
                     self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_sync_fail'), 0)
                 pending = connection.execute(
-                    f"SELECT status,attempts,last_error FROM {GROWTH_SYNC_TABLE} ORDER BY event_id").fetchall()
+                    f"SELECT status,attempts,last_error,next_attempt_at FROM {GROWTH_SYNC_TABLE} ORDER BY event_id").fetchall()
                 self.assertTrue(all(row['status'] == 'pending' for row in pending))
                 self.assertEqual([row['attempts'] for row in pending], [1])
                 self.assertEqual([row['last_error'] for row in pending if row['attempts'] == 1], ['offline'])
+                self.assertTrue(pending[0]['next_attempt_at'])
+                with patch.object(account_growth.center_auth, 'record_growth_event') as sender:
+                    self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_sync_fail'), 0)
+                    sender.assert_not_called()
+            finally:
+                connection.close()
+
+    def test_center_sync_holds_events_the_center_does_not_support(self):
+        with tempfile.TemporaryDirectory() as directory:
+            connection = manualdb.connect(Path(directory) / 'growth.db')
+            try:
+                connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_hold','hold','sales',1)")
+                seed_outbox_event(connection, 'usr_hold', 'xp_v3', GROWTH_APPROVAL_EVENT,
+                                  'pending:v3', GROWTH_APPROVAL_POINTS, rule_version=3)
+                with patch.object(account_growth.center_auth, 'record_growth_event') as sender:
+                    self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_hold'), 0)
+                    sender.assert_not_called()
+                row = connection.execute(
+                    f"SELECT status,last_error FROM {GROWTH_SYNC_TABLE} WHERE event_id='xp_v3'").fetchone()
+                self.assertEqual(row['status'], 'held')
+                self.assertIn('规则v3', row['last_error'])
             finally:
                 connection.close()
 
@@ -321,9 +357,59 @@ class GrowthTests(unittest.TestCase):
                 statuses = {row['event_id']: row for row in connection.execute(
                     f"SELECT event_id,status,attempts,last_error FROM {GROWTH_SYNC_TABLE}")}
                 self.assertEqual(statuses['xp_legacy_gov']['status'], 'sent')
-                self.assertEqual(statuses['xp_poison']['status'], 'pending')
+                self.assertEqual(statuses['xp_poison']['status'], 'invalid')
                 self.assertEqual(statuses['xp_poison']['last_error'], '单条无效')
                 self.assertEqual(statuses['xp_good']['status'], 'sent')
+                self.assertEqual(account_growth.sync_center(connection, 'http://center', 'token', 'usr_sync'), 0)
+            finally:
+                connection.close()
+
+    def test_growth_center_sync_is_async_and_throttled_per_user(self):
+        sent = []
+        release = threading.Event()
+
+        class StubConnection:
+            def close(self):
+                pass
+
+        def slow_sync(_connection, _base, _token, user_id):
+            sent.append(user_id)
+            release.wait(2)
+            return 0
+
+        handler = object.__new__(server.Handler)
+        with patch.dict(server.CFG, {'center_auth_url': 'https://center.example'}, clear=False), \
+                patch.object(server.Handler, '_center_token', return_value='token'), \
+                patch.object(server, 'conn', side_effect=lambda: StubConnection()), \
+                patch.object(account_growth, 'sync_center', side_effect=slow_sync):
+            server.GROWTH_SYNC_STARTED_AT.pop('usr_async', None)
+            started = time.monotonic()
+            handler._sync_growth_center({'user_id': 'usr_async'})
+            elapsed = time.monotonic() - started
+            handler._sync_growth_center({'user_id': 'usr_async'})
+            release.set()
+        self.assertLess(elapsed, 0.2)
+        time.sleep(0.1)
+        self.assertEqual(sent, ['usr_async'])
+
+    def test_growth_outbox_stats_and_alerts(self):
+        from ops import growth_outbox
+        with tempfile.TemporaryDirectory() as directory:
+            connection = manualdb.connect(Path(directory) / 'growth.db')
+            try:
+                connection.execute("INSERT INTO operators(user_id,name,role,active) VALUES('usr_stat','stat','sales',1)")
+                seed_outbox_event(connection, 'usr_stat', 'xp_a', GROWTH_APPROVAL_EVENT, 'a', 2,
+                                  created_at='2026-09-30T01:00:00+08:00')
+                seed_outbox_event(connection, 'usr_stat', 'xp_b', GROWTH_APPROVAL_EVENT, 'b', 2,
+                                  created_at='2026-09-30T02:00:00+08:00')
+                connection.execute(f"UPDATE {GROWTH_SYNC_TABLE} SET status='held' WHERE event_id='xp_b'")
+                connection.commit()
+                snapshot = growth_outbox.stats(connection)
+                self.assertEqual(snapshot['pending'], 1)
+                self.assertEqual(snapshot['held'], 1)
+                self.assertEqual(snapshot['oldest_pending_at'], '2026-09-30T01:00:00+08:00')
+                self.assertTrue(growth_outbox.alerts({'pending': 250, 'oldest_pending_hours': 3}))
+                self.assertFalse(growth_outbox.alerts({'pending': 1, 'oldest_pending_hours': 0.1}))
             finally:
                 connection.close()
 

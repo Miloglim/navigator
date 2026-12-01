@@ -12,8 +12,6 @@ from ops.kms_credentials import apply_kms_environment
 
 
 REQUEST_TIMEOUT_SECONDS = 10
-DEFAULT_METADATA = "http://apollo.qa4.yqn.corp:8080"
-DEFAULT_CLUSTER = "qa4"
 DEFAULT_NAMESPACE = "application"
 DEFAULT_APP_ID = "22125"
 
@@ -39,9 +37,13 @@ def apply_apollo_environment() -> None:
         return
 
     app_id = _text("APP_ID", _text("APP_PORT", DEFAULT_APP_ID))
-    cluster = _text("YQN_APOLLO_CLUSTER", DEFAULT_CLUSTER)
+    cluster = _text("YQN_APOLLO_CLUSTER")
     namespace = _text("APOLLO_NAMESPACE", DEFAULT_NAMESPACE)
-    metadata = _text("YQN_APOLLO_METADATA", DEFAULT_METADATA).rstrip("/")
+    metadata = _text("YQN_APOLLO_METADATA").rstrip("/")
+    if not cluster:
+        raise RuntimeError("YQN_APOLLO_CLUSTER is required")
+    if not metadata:
+        raise RuntimeError("YQN_APOLLO_METADATA is required")
     config_service = _text("YQN_APOLLO_CONFIG_SERVICE", metadata).rstrip("/")
 
     try:

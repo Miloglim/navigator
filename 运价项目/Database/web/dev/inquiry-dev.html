@@ -1,0 +1,112 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>内询单 · 开发预览</title>
+<style>
+body{margin:0;background:#f5f7f9;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:rgba(0,0,0,.85);}
+.bar{background:#fff;border-bottom:1px solid #e5e8eb;padding:10px 20px;display:flex;gap:10px;align-items:center;}
+.bar input{height:30px;border:1px solid #dcdcdc;border-radius:2px;padding:0 8px;font-size:13px;width:150px;}
+.bar button{height:30px;border:1px solid #0081ff;background:#0081ff;color:#fff;border-radius:2px;padding:0 14px;font-size:13px;cursor:pointer;}
+.bar .hint{color:#8c9aa6;font-size:12px;}
+#msg{padding:6px 20px;font-size:12px;color:#8c9aa6;}
+.freight-query-main-list-pages{padding:8px 20px 30px;}
+.fq-title{font-size:14px;font-weight:600;margin-bottom:12px;}
+.fq-title .sep{color:#999;margin:0 6px;font-weight:400;}
+.fq-title .link{color:#0081ff;font-size:12px;font-weight:400;margin-left:8px;cursor:pointer;}
+.alert-message{background:#e6f7ff;border:1px solid #91d5ff;border-radius:2px;color:rgba(0,0,0,.65);font-size:12px;line-height:20px;margin-bottom:12px;padding:6px 10px;}
+.common-table{margin-top:8px;}
+.common-table .list-title{background:#dcdcdc;display:flex;padding:9px 20px 8px;}
+.common-table .list-title div{font-size:12px;color:rgba(0,0,0,.85);}
+.common-table .list-item{margin-bottom:4px;}
+.list-item{display:flex;justify-content:space-between;padding:4px 8px 3px;}
+.parent-item{border:1px solid #dcdcdc;display:flex;flex-direction:column;padding:8px 20px;background:#fff;}
+.td-list{align-items:center;display:flex;padding-bottom:8px;width:100%;}
+.td{box-sizing:border-box;padding-right:8px;min-width:0;}
+.list-carrier-name{font-weight:600;margin:0;}
+.fixed-carrier-tag-list{font-size:12px;line-height:12px;margin-bottom:2px;}
+.fixed-carrier-tag-list .product-type{background:#ffeacc;color:#c70;padding:3px 4px;}
+.list-from-to-terminal p{margin:0;font-weight:600;line-height:17px;font-size:12px;}
+.list-schedules-transit-day{font-size:12px;line-height:17px;}
+.valid-date{font-weight:600;font-size:12px;line-height:17px;}
+.valid-date p{margin:0;}
+.list-container-price p{line-height:17px;margin:0;}
+.list-container-price p:first-child{color:#ff4800;font-size:16px;font-weight:600;margin-bottom:8px;}
+.list-container-price .currency{color:#999;font-size:12px;}
+.bargains-list-operation{align-items:center;display:flex;justify-content:space-between;width:100%;}
+.operation-left{display:flex;flex-wrap:wrap;gap:2px 10px;}
+.operation-left a{font-size:12px;white-space:nowrap;color:#0081ff;text-decoration:none;line-height:18px;cursor:pointer;}
+.btn{display:inline-block;background:#0081ff;border:1px solid #0081ff;border-radius:2px;color:#fff;font-size:12px;line-height:22px;padding:0 10px;cursor:pointer;}
+.c-c-p-get-sub-list{margin-top:4px;}
+.ant-tabs-bar{display:flex;margin:0;padding-top:6px;}
+.ant-tabs-tab{background:#fafafa;border:1px solid #dcdcdc;border-radius:4px 4px 0 0;height:40px;line-height:38px;margin:0 2px 0 0;padding:0 16px;font-size:13px;color:rgba(0,0,0,.65);}
+.ant-tabs-tab-active{background:#fff;border-bottom:1px solid #fff;color:#0081ff;}
+.child-list-content{border:1px solid #dcdcdc;border-top:none;padding:8px 20px 10px;background:#fff;}
+.sub-table{width:100%;border-collapse:collapse;table-layout:fixed;}
+.sub-table th{font-size:12px;font-weight:500;text-align:left;padding:6px 4px;border-bottom:1px solid #dcdcdc;}
+.sub-table td{font-size:12px;vertical-align:top;padding:8px 4px;border-bottom:1px solid #f0f0f0;}
+.sub-table .list-container-price p:first-child{font-size:14px;margin-bottom:2px;}
+.detail{margin-top:8px;border-top:1px dashed #dcdcdc;padding-top:8px;font-size:12px;line-height:18px;white-space:pre-wrap;color:#4a5a68;}
+</style></head><body>
+<div class="bar">
+  <input id="pol" value="Qingdao" placeholder="起运港">
+  <input id="pod" value="Callao" placeholder="目的港">
+  <button id="go">查询</button>
+  <span class="hint">开发预览：真实调用 /api/company-rates，不写业务数据</span>
+</div>
+<div id="msg"></div>
+<div class="freight-query-main-list-pages"><div id="host"></div></div>
+<script>
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDay = ms => { if (!ms) return ''; const d = new Date(Number(ms)); return isNaN(d) ? '' : (d.getMonth()+1).toString().padStart(2,'0') + '-' + d.getDate().toString().padStart(2,'0'); };
+const prices = item => Object.fromEntries((item.product_price||[]).map(p => [p.price_unit, p.show_price]));
+function rowHtml(item) {
+  const c = item.carrier_info || {}, from = item.from_terminal_info || {}, to = item.to_terminal_info || {};
+  const pp = prices(item);
+  const cell = (w, html) => '<div class="td" style="width:' + w + 'px">' + html + '</div>';
+  const price = u => { const v = pp[u]; return '<div class="list-container-price"><p>' + (v ? esc(v) : '-') + '</p>' + (v ? '<p class="currency">USD</p>' : '') + '</div>'; };
+  return '<div class="td-list">'
+    + cell(96, '<div class="fixed-carrier-tag-list"><span class="product-type">保价</span></div><p class="list-carrier-name">' + esc(c.carrier_code||'—') + '</p>')
+    + cell(100, '<div class="list-from-to-terminal"><div><p>' + esc(from.terminal_en_name||'') + '</p><p>' + esc(to.terminal_en_name||'') + '</p></div></div>')
+    + cell(102, '<div class="list-schedules-transit-day"><div>' + (item.trans_day ? item.trans_day + ' 天' : '-') + (item.via_way_name ? '/' + esc(item.via_way_name) : '') + '</div><div>共' + (item.schedule_count||0) + '个船期</div></div>')
+    + cell(100, '<div class="valid-date"><p>起 ' + esc(fmtDay(item.valid_from)) + '</p><p>止 ' + esc(fmtDay(item.valid_to)) + '</p></div>')
+    + cell(100, '-')
+    + cell(80, price('20GP')) + cell(80, price('40GP')) + cell(80, price('40HQ')) + cell(80, price('40NOR')) + cell(80, price('45HQ'))
+    + cell(60, esc((item.wonUser||{}).userName || '') || (item.cabinNature||''))
+    + '<div class="td" style="flex:1"><div class="bargains-list-operation"><div class="operation-left"><a>附加费</a><a>订舱指南</a><a>截单要求</a><a>运费备注</a><a>Freetime</a><a>详情</a></div><div><span class="btn">报价&amp;订舱</span></div></div></div>'
+    + '</div>';
+}
+function cardHtml(group) {
+  const first = group[0];
+  const sub = group.length > 1 ? '<div class="c-c-p-get-sub-list"><div class="ant-tabs-bar"><div class="ant-tabs-tab ant-tabs-tab-active">全部船期 (' + group.length + ')</div></div><div class="child-list-content"><table class="sub-table"><thead><tr><th style="width:96px">更新</th><th style="width:202px">船期</th><th style="width:100px">有效期</th><th style="width:100px">预计开船日</th><th style="width:80px">20GP</th><th style="width:80px">40GP</th><th style="width:80px">40HQ</th><th style="width:80px">40NOR</th><th style="width:80px">45HQ</th><th style="width:60px">价格负责人</th><th>操作</th></tr></thead><tbody>'
+    + group.map(item => { const pp = prices(item); const p = u => '<td>' + (pp[u] ? '<div class="list-container-price"><p>' + esc(pp[u]) + '</p><p class="currency">USD</p></div>' : '-') + '</td>';
+        return '<tr><td>' + esc(item.business_update_date ? new Date(Number(item.business_update_date)).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : '-') + '</td><td>' + (item.trans_day||'-') + ' 天</td><td>' + esc(fmtDay(item.valid_from)) + ' ~ ' + esc(fmtDay(item.valid_to)) + '</td><td>-</td>' + p('20GP') + p('40GP') + p('40HQ') + p('40NOR') + p('45HQ') + '<td>' + esc((item.wonUser||{}).userName||'') + '</td><td><a>报价&amp;订舱</a></td></tr>'; }).join('')
+    + '</tbody></table></div></div>' : '';
+  return '<div class="list-item"><div class="parent-item" style="width:100%">' + rowHtml(first) + sub + '</div></div>';
+}
+async function run() {
+  const pol = document.getElementById('pol').value.trim(), pod = document.getElementById('pod').value.trim();
+  const msg = document.getElementById('msg'), host = document.getElementById('host');
+  host.innerHTML = ''; msg.textContent = '查询中…';
+  const r = await fetch('/api/company-rates/query', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pol:[pol], pod:[pod], carriers:[]})}).then(x => x.json()).catch(e => ({ok:false,error:e.message}));
+  if (!r.ok) { msg.textContent = '查询失败：' + (r.error||''); return; }
+  const id = r.data.task_id;
+  for (;;) {
+    await new Promise(res => setTimeout(res, 1200));
+    const t = await fetch('/api/company-rates/tasks?id=' + encodeURIComponent(id), {cache:'no-store'}).then(x => x.json()).catch(() => null);
+    if (!t || !t.ok) { msg.textContent = '任务读取失败'; return; }
+    const task = t.data;
+    msg.textContent = '状态：' + task.status + (task.error ? ' · ' + task.error : '');
+    if (['complete','partial','failed','timeout'].includes(task.status)) {
+      const rows = (task.results||[]).flatMap(x => (x.items||[]).map(item => ({item, error:x.error})));
+      const priced = rows.filter(r => (r.item.product_price||[]).some(p => p.show_price));
+      const groups = new Map();
+      priced.forEach(r => { const it = r.item, c = (it.carrier_info||{}).carrier_code||''; const k = c + '|' + (it.line_code||''); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); });
+      msg.textContent = '共 ' + rows.length + ' 条，其中有价 ' + priced.length + ' 条，展示 ' + groups.size + ' 张卡';
+      host.innerHTML = '<div class="fq-title">' + esc(pol.toUpperCase()) + ' <span class="sep">—</span> ' + esc(pod.toUpperCase()) + '</div>'
+        + '<div class="alert-message">开发预览：数据来自真实公司接口；操作链接暂为占位，未接公司侧附加费/截单/Freetime 等接口。</div>'
+        + '<div class="common-table"><div class="list-title"><div style="width:96px">承运人</div><div style="width:100px">起运/目的</div><div style="width:102px">船期</div><div style="width:100px">有效期</div><div style="width:100px">预计开船日</div><div style="width:80px">20GP</div><div style="width:80px">40GP</div><div style="width:80px">40HQ</div><div style="width:80px">40NOR</div><div style="width:80px">45HQ</div><div style="width:60px">价格负责人</div><div style="flex:1">操作</div></div>'
+        + [...groups.values()].map(cardHtml).join('') + '</div>';
+      return;
+    }
+  }
+}
+document.getElementById('go').onclick = run;
+run();
+</script></body></html>

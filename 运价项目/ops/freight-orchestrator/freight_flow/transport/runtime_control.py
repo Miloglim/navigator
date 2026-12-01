@@ -380,6 +380,7 @@ class RuntimeControl:
             "service": service,
             "scheduler": schedule,
             "triggers": trigger_rows,
+            "stale_groups": self.store.stale_lanes(),
             "workers": workers,
             "dws": self.dws_auth.snapshot(),
             "agent": agent,

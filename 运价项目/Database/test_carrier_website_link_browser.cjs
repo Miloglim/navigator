@@ -4,7 +4,7 @@ const {chromium} = require('playwright');
 
 const BASE = 'http://127.0.0.1:8795/';
 const html = fs.readFileSync('web/index.html', 'utf8');
-assert.ok(html.includes('<th title="点击船司名称可打开官网">船司（点击打开）</th>'), 'sales rate header keeps the visible carrier-link hint');
+assert.ok(html.includes('<th title="点击船司名称可打开官网">船司</th>'), 'sales rate header keeps the carrier-link tooltip with a compact label');
 
 (async () => {
   const browser = await chromium.launch({headless:true, executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe'});

@@ -155,6 +155,16 @@ class IssueWorkflowTests(unittest.TestCase):
 
         self.assertEqual(task['run_id'], selected)
 
+    def test_diagnosed_issue_is_reclaimed_after_timeout(self):
+        _, issue = self.partial_timeout_issue()
+        with self.store.connect() as db:
+            db.execute("UPDATE quality_issues SET status='DIAGNOSED', updated=? WHERE id=?",
+                       (time.time() - 1000, issue['id']))
+
+        claimed = self.store.claim_issue('worker')
+
+        self.assertEqual(claimed['id'], issue['id'])
+
     def test_replay_closes_only_after_full_run_done(self):
         _, issue = self.partial_timeout_issue()
         replay = process_one(self.store, self.runtime, self.settings(), invoke=False, replay=True)

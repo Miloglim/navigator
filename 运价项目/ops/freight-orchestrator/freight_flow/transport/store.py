@@ -360,6 +360,26 @@ class Store:
             finally:
                 target.close()
 
+    def stale_lanes(self, hours=3.0, now=None):
+        """群停采检查：工作日调度窗口内，超过 N 小时没有新批次的群。"""
+        now = time.time() if now is None else float(now)
+        local = datetime.fromtimestamp(now).astimezone()
+        if local.weekday() >= 5 or not (9 <= local.hour < 19):
+            return []
+        cutoff = now - max(1.0, float(hours)) * 3600
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT lane, MAX(created) AS last FROM runs WHERE lane LIKE 'group:%' GROUP BY lane").fetchall()
+        stale = []
+        for row in rows:
+            last = float(row["last"] or 0)
+            if last and last >= cutoff:
+                continue
+            stale.append({"lane": row["lane"].split(":", 1)[1],
+                          "last_run_at": last,
+                          "hours": round((now - last) / 3600, 1) if last else None})
+        return sorted(stale, key=lambda item: item["hours"] or 0, reverse=True)
+
     def claim(self, owner, now=None, run_id=None):
         now = time.time() if now is None else now
         with self.connect() as db:
@@ -386,7 +406,7 @@ class Store:
                   JOIN tasks active ON active.run_id=d.child WHERE same_group.lane=r.lane
                   AND active.status='RUNNING'))
               AND NOT EXISTS(SELECT 1 FROM runs older JOIN tasks ot ON ot.run_id=older.id
-                WHERE older.lane=r.lane AND older.rowid<r.rowid AND ot.status NOT IN ('SUCCEEDED','SKIPPED','PARTIAL_REVIEW','COALESCED','HELD')
+                WHERE older.lane=r.lane AND older.rowid<r.rowid AND ot.status NOT IN ('SUCCEEDED','SKIPPED','PARTIAL_REVIEW','COALESCED','HELD','FAILED')
                   AND NOT (older.mode='production-batch' AND r.mode='production-batch'
                     AND (EXISTS(SELECT 1 FROM tasks failed WHERE failed.run_id=older.id AND failed.status='FAILED')
                       OR (t.stage='pull' AND EXISTS(SELECT 1 FROM tasks retry WHERE retry.run_id=older.id AND retry.stage='fanout'
@@ -397,7 +417,7 @@ class Store:
                         AND NOT EXISTS(SELECT 1 FROM tasks failed WHERE failed.run_id=d.child AND failed.status='FAILED')
                         AND EXISTS(SELECT 1 FROM tasks unfinished WHERE unfinished.run_id=d.child AND unfinished.status NOT IN ('SUCCEEDED','SKIPPED','PARTIAL_REVIEW')))))
               AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tasks child ON child.run_id=d.child
-                WHERE d.parent=r.id AND t.stage='reconcile' AND child.status NOT IN ('SUCCEEDED','SKIPPED','PARTIAL_REVIEW'))
+                WHERE d.parent=r.id AND t.stage='reconcile' AND child.status NOT IN ('SUCCEEDED','SKIPPED','PARTIAL_REVIEW','FAILED'))
               ORDER BY r.priority DESC,r.rowid,t.position LIMIT 1""", (now, run_id, run_id)).fetchone()
             if not row:
                 return None
@@ -758,19 +778,22 @@ class Store:
 
     def claim_issue(self, owner, lease_seconds=300, issue_id=None):
         now = time.time()
+        diagnosed_cutoff = now - 900  # 诊断完成却未回放的工单，15 分钟后允许重新领取
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if issue_id:
                 row = db.execute(
                     "SELECT id FROM quality_issues WHERE id=? AND (status='OPEN' "
-                    "OR (status='CLAIMED' AND COALESCE(lease_until,0)<?))",
-                    (issue_id, now)).fetchone()
+                    "OR (status='CLAIMED' AND COALESCE(lease_until,0)<?) "
+                    "OR (status='DIAGNOSED' AND COALESCE(updated,0)<?))",
+                    (issue_id, now, diagnosed_cutoff)).fetchone()
             else:
                 row = db.execute(
                     "SELECT id FROM quality_issues WHERE status='OPEN' "
                     "OR (status='CLAIMED' AND COALESCE(lease_until,0)<?) "
+                    "OR (status='DIAGNOSED' AND COALESCE(updated,0)<?) "
                     "ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, created "
-                    "LIMIT 1", (now,)).fetchone()
+                    "LIMIT 1", (now, diagnosed_cutoff)).fetchone()
             if not row:
                 return None
             issue_id = row["id"]
