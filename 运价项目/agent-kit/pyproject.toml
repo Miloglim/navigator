@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "navigator-mcp"
+version = "1.0.0"
+description = "Dependency-free MCP server for Navigator freight rates"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+navigator-mcp = "navigator_mcp.server:main"
+
+[tool.setuptools]
+packages = ["navigator_mcp"]
+
